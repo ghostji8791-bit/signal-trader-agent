@@ -33,18 +33,67 @@ def remote_version():
     url = f"https://raw.githubusercontent.com/{REPO}/{BRANCH}/version.txt?t={int(time.time())}"
     return urllib.request.urlopen(url, timeout=20).read().decode().strip()
 
+def _is_ext(d):
+    m = os.path.join(d, "manifest.json")
+    try:
+        return os.path.exists(m) and "Signal Agent" in open(m, encoding="utf-8").read()
+    except Exception:
+        return False
+
 def ext_dirs():
-    out = []
-    for docs in (os.path.join(HOME, "Documents"), os.path.join(HOME, "OneDrive", "Documents")):
-        d = os.path.join(docs, "SignalAgent")
-        m = os.path.join(d, "manifest.json")
-        if os.path.exists(m):
-            try:
-                if "Signal Agent" in open(m, encoding="utf-8").read():
-                    out.append(d)
-            except Exception:
-                pass
-    return out
+    """Signal Agent extension kis folder se load hai - Chrome ki settings aur PC ke folders me dhoondo."""
+    found = []
+    # 1) Chrome ki apni settings (sabse pakka)
+    ud = os.path.join(os.environ.get("LOCALAPPDATA", ""), "Google", "Chrome", "User Data")
+    if os.path.isdir(ud):
+        for prof in os.listdir(ud):
+            for fn in ("Secure Preferences", "Preferences"):
+                p = os.path.join(ud, prof, fn)
+                try:
+                    js = json.load(open(p, encoding="utf-8"))
+                    for ext in ((js.get("extensions") or {}).get("settings") or {}).values():
+                        path = ext.get("path") or ""
+                        if os.path.isabs(path) and _is_ext(path) and path not in found:
+                            found.append(path)
+                except Exception:
+                    pass
+    # 2) aam folders me (4 level tak)
+    skip = {"appdata", "node_modules", ".git", "windows", "program files", "$recycle.bin"}
+    for root0 in (HOME,):
+        for root, dirs, files in os.walk(root0):
+            depth = root[len(root0):].count(os.sep)
+            dirs[:] = [x for x in dirs if x.lower() not in skip and not x.startswith(".")] if depth < 4 else []
+            if "manifest.json" in files and _is_ext(root) and root not in found and os.path.abspath(root) != os.path.abspath(os.path.join(APP, "extension")):
+                found.append(root)
+    return found
+
+def ext_version(d):
+    try:
+        return open(os.path.join(d, "version.txt")).read().strip()
+    except Exception:
+        return ""
+
+def sync_extension():
+    """Repo wale extension ka version alag ho to Chrome wale folder me copy karo."""
+    src = os.path.join(APP, "extension")
+    if not os.path.isdir(src):
+        return
+    want = ext_version(src)
+    dirs = ext_dirs()
+    if not dirs:
+        log("Chrome extension ka folder nahi mila")
+    for d in dirs:
+        if ext_version(d) == want:
+            continue
+        make_secret(d)
+        for root, _, files in os.walk(src):
+            rel = os.path.relpath(root, src)
+            os.makedirs(os.path.join(d, rel), exist_ok=True)
+            for f in files:
+                if f != "version.txt":
+                    shutil.copy2(os.path.join(root, f), os.path.join(d, rel, f))
+        shutil.copy2(os.path.join(src, "version.txt"), os.path.join(d, "version.txt"))
+        log(f"Extension update {want}: {d}")
 
 def make_secret(d):
     """Purane extension code se Telegram token nikal kar secret.json me rakho (ye file GitHub par nahi hai)."""
@@ -77,19 +126,7 @@ def install_from_github():
     zipfile.ZipFile(io.BytesIO(raw)).extractall(tmp)
     top = os.path.join(tmp, os.listdir(tmp)[0])
     copy_tree(top, APP)
-    # extension files (version.txt badalte hi extension khud reload ho jata hai; version.txt sabse aakhir me)
-    src_ext = os.path.join(top, "extension")
-    if os.path.isdir(src_ext):
-        for d in ext_dirs():
-            make_secret(d)
-            for root, _, files in os.walk(src_ext):
-                rel = os.path.relpath(root, src_ext)
-                os.makedirs(os.path.join(d, rel), exist_ok=True)
-                for f in files:
-                    if f != "version.txt":
-                        shutil.copy2(os.path.join(root, f), os.path.join(d, rel, f))
-            shutil.copy2(os.path.join(src_ext, "version.txt"), os.path.join(d, "version.txt"))
-            log(f"Extension update: {d}")
+    sync_extension()
     shutil.rmtree(tmp, ignore_errors=True)
 
 def pythonw():
@@ -134,6 +171,10 @@ def main():
         return   # pehle se chal raha hai
     ensure_startup()
     log(f"Launcher chalu, version {local_version()}")
+    try:
+        sync_extension()
+    except Exception as e:
+        log(f"extension sync error {e}")
     brain = start_brain()
     last_check = 0
     while True:

@@ -1,7 +1,13 @@
 # Signal Trader - ek baar ka setup. Python dhoondo/install karo, agent download karo, auto-start lagao.
 $ErrorActionPreference = "Stop"
 $repo = "ghostji8791-bit/signal-trader-agent"
-$base = Join-Path $env:USERPROFILE "Documents\SignalTrader"
+$ravi = "F:\Cloud session by Ravi\Trading Agent"
+if (Test-Path "F:\") { New-Item -ItemType Directory -Force -Path $ravi | Out-Null; $base = Join-Path $ravi "SignalTrader" }
+else { $base = Join-Path $env:USERPROFILE "Documents\SignalTrader" }
+Write-Host "Agent ka folder: $base"
+# purana chalta hua agent band karo (naya folder se chalega)
+Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -match 'trader\\(run|brain)\.py' } | ForEach-Object { try { Stop-Process -Id $_.ProcessId -Force } catch {} }
+Start-Sleep 2
 $app  = Join-Path $base "app"
 Write-Host "== Signal Trader setup ==" -ForegroundColor Cyan
 

@@ -9,7 +9,12 @@ import os, sys, time, json, socket, shutil, zipfile, subprocess, urllib.request,
 REPO = "ghostji8791-bit/signal-trader-agent"
 BRANCH = "main"
 HOME = os.path.expanduser("~")
-BASE = os.environ.get("ST_BASE") or os.path.join(HOME, "Documents", "SignalTrader")
+HERE0 = os.path.dirname(os.path.abspath(__file__))
+# run.py yahan hota hai: <BASE>\app\trader\run.py  -> BASE wahi se nikal lo
+if os.path.basename(os.path.dirname(HERE0)).lower() == "app":
+    BASE = os.path.dirname(os.path.dirname(HERE0))
+else:
+    BASE = os.environ.get("ST_BASE") or os.path.join(HOME, "Documents", "SignalTrader")
 APP = os.path.join(BASE, "app")
 DATA = os.path.join(BASE, "data")
 os.makedirs(DATA, exist_ok=True)
@@ -59,7 +64,8 @@ def ext_dirs():
                     pass
     # 2) aam folders me (4 level tak)
     skip = {"appdata", "node_modules", ".git", "windows", "program files", "$recycle.bin"}
-    for root0 in (HOME,):
+    roots = [HOME, os.path.dirname(BASE)]
+    for root0 in roots:
         for root, dirs, files in os.walk(root0):
             depth = root[len(root0):].count(os.sep)
             dirs[:] = [x for x in dirs if x.lower() not in skip and not x.startswith(".")] if depth < 4 else []

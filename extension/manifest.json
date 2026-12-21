@@ -1,0 +1,13 @@
+{
+  "manifest_version": 3,
+  "name": "Signal Agent - TradingView BUY/SELL",
+  "version": "5.1.0",
+  "description": "Aapke khule TradingView tab me BUY/SELL box dekhta hai, Telegram par alert bhejta hai aur har signal ka result dekhkar seekhta hai.",
+  "permissions": ["debugger", "tabs", "scripting", "storage", "alarms", "idle", "power", "background"],
+  "host_permissions": ["<all_urls>"],
+  "background": { "service_worker": "background.js" },
+  "content_scripts": [
+    { "matches": ["*://*.tradingview.com/chart/*"], "js": ["content.js"], "run_at": "document_idle" }
+  ],
+  "action": { "default_title": "Signal Agent", "default_popup": "panel.html" }
+}

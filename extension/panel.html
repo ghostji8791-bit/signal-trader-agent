@@ -1,0 +1,52 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+  body { font-family: Segoe UI, Arial, sans-serif; width: 380px; margin: 0; padding: 12px; font-size: 13px; color: #222; }
+  h1 { font-size: 16px; margin: 0 0 8px; }
+  .row { display: flex; gap: 6px; margin: 8px 0; flex-wrap: wrap; }
+  button { padding: 6px 10px; border: 0; border-radius: 6px; cursor: pointer; background: #2962ff; color: #fff; font-size: 12px; }
+  button.grey { background: #666; }
+  #status { font-weight: 600; }
+  .on { color: #2e7d32; } .off { color: #c62828; }
+  textarea, input { width: 100%; box-sizing: border-box; font-size: 12px; }
+  #logs { background: #111; color: #9f9; font-family: Consolas, monospace; font-size: 11px; height: 190px; overflow: auto; padding: 6px; border-radius: 6px; white-space: pre-wrap; }
+  details { margin: 6px 0; }
+  label { display: block; margin-top: 6px; }
+  .hint { color: #666; font-size: 11px; }
+</style>
+</head>
+<body>
+  <h1>Signal Agent</h1>
+  <div>Status: <span id="status">...</span></div>
+  <div class="row">
+    <button id="toggle">On / Off</button>
+    <button id="run">Abhi check karo</button>
+    <button id="test" class="grey">Telegram test</button>
+    <button id="open" class="grey">Chart kholo</button>
+    <button id="rep" class="grey">Seekh / Report</button>
+  </div>
+  <div id="tabinfo" class="hint"></div>
+  <details>
+    <summary>Settings</summary>
+    <label><input id="useWl" type="checkbox" style="width:auto"> Pairs TradingView ki side wali <b>watchlist</b> se lo (jodo/hatao wahi se)</label>
+    <div id="wlNow" class="hint"></div>
+    <label><input id="muteWeak" type="checkbox" style="width:auto"> ⚠️ Kamzor signal mat bhejo (record me phir bhi rahenge)</label>
+    <label>Backup pairs (jab watchlist na padh paye) - har line me ek</label>
+    <textarea id="symbols" rows="8"></textarea>
+    <input id="idle" type="hidden">
+    <label><input id="waitClose" type="checkbox" style="width:auto"> Jis candle par box aaye <b>usi par</b> message bhejo (band karo to candle band hone ke baad aayega)</label>
+    <label><input id="small" type="checkbox" style="width:auto"> Chhote triangle signal (Pullback Buy/Sell Signal) bhi bhejo</label>
+    <label>Aapka WhatsApp number (country code ke saath, jaise 919876543210)</label>
+    <input id="waPhone" type="text" placeholder="91XXXXXXXXXX">
+    <label><input id="waOn" type="checkbox" style="width:auto"> WhatsApp par bhi alert bhejo</label>
+    <div class="row"><button id="save">Save</button><button id="waTest" class="grey">WhatsApp test</button></div>
+    <div class="hint">Telegram token aur chat ID pehle se set hain.</div>
+  </details>
+  <div class="hint">Telegram me /help likho: /status, /report, /week, /check, /pause, /resume</div>
+  <div>Log:</div>
+  <div id="logs"></div>
+  <script src="panel.js"></script>
+</body>
+</html>

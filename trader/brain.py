@@ -328,6 +328,62 @@ def evening_report(day=None):
     out.append("(Ye paper trading hai - nakli paise. Asli trade aapka faisla.)")
     return "\n".join(out)
 
+def hourly_report():
+    t1 = now(); t0 = t1 - 3600
+    with LOCK:
+        sig = [t for t in S["trades"] if t0 <= t["t"] < t1 + 60]
+        closed = [t for t in S["trades"] if t.get("closed") and t0 <= t["closed"] <= t1 and t["status"] == "CLOSED"]
+        opened = [t for t in S["trades"] if t["taken"] and t["status"] == "OPEN"]
+    d = ist()
+    o = [f"⏰ GHANTE KI REPORT ({(d - datetime.timedelta(hours=1)).strftime('%H:%M')}–{d.strftime('%H:%M')})"]
+    if sig:
+        o.append(f"Naye signal: {len(sig)}")
+        for t in sig:
+            o.append(f"• {t['pair']} {t['side']} → {'✅ liya' if t['taken'] else '⛔ skip'} ({t['why'][:60]})")
+    else:
+        o.append("Naye signal: koi nahi")
+    tk = [t for t in closed if t["taken"]]
+    if tk:
+        o.append("Band hue paper trade:")
+        for t in tk:
+            o.append(f"• {t['pair']} {t['side']} {t['exit']} {t['R']:+}R ({t['pnl']:+} $)")
+    sh = [t for t in closed if not t["taken"]]
+    if sh:
+        o.append(f"Skip wale jo band hue: {len(sh)} → {sum(1 for t in sh if t['R'] < 0)} SL lagta, {sum(1 for t in sh if t['R'] > 0)} profit deta")
+    if opened:
+        o.append("Chal rahe: " + ", ".join(f"{t['pair']} {t['side']}{' (CtC)' if t['be'] else ''}" for t in opened))
+    s = summary()
+    o.append(f"Balance ${s['bal']} · Aaj {s['todayN']} trade, {s['todayW']} win, {s['todayR']:+}R")
+    bl = [f"{p}:{b['final'].split(' ')[0]}" for p, b in S["bias"].items() if not b["final"].startswith("MIXED")]
+    if bl:
+        o.append("Bias: " + ", ".join(bl))
+    return "\n".join(o)
+
+def push_github(path, text):
+    """Report GitHub par bhi rakho, taaki Claude chat me padh sake. Token: data/github_token.txt (sirf aapke PC par)."""
+    tf = os.path.join(DATA, "github_token.txt")
+    if not os.path.exists(tf):
+        return False
+    try:
+        import base64
+        tok = open(tf, encoding="utf-8").read().strip()
+        url = f"https://api.github.com/repos/ghostji8791-bit/signal-trader-agent/contents/{path}?ref=reports"
+        h = {"Authorization": f"Bearer {tok}", "Accept": "application/vnd.github+json", "User-Agent": "signal-trader"}
+        sha = None
+        try:
+            sha = json.loads(urllib.request.urlopen(urllib.request.Request(url, headers=h), timeout=20).read())["sha"]
+        except Exception:
+            pass
+        body = {"message": f"report {ist().strftime('%d/%m %H:%M')}", "content": base64.b64encode(text.encode("utf-8")).decode(), "branch": "reports"}
+        if sha:
+            body["sha"] = sha
+        req = urllib.request.Request(url.split("?")[0], data=json.dumps(body).encode(), headers=h, method="PUT")
+        urllib.request.urlopen(req, timeout=20).read()
+        return True
+    except Exception as e:
+        log(f"GitHub report error: {e}")
+        return False
+
 def scheduler():
     while True:
         try:
@@ -336,9 +392,17 @@ def scheduler():
                 txt = morning_plan()
                 if txt and tg(txt):
                     S["sent"]["plan"] = day; save()
+            hk = d.strftime("%Y-%m-%d %H")
+            if d.minute >= 1 and S["sent"].get("hour") != hk:
+                S["sent"]["hour"] = hk; save()
+                txt = hourly_report()
+                S["lastHourly"] = {"t": now(), "text": txt}
+                tg(txt)
+                push_github("reports/latest.md", txt)
             if d.hour == 21 and S["sent"].get("report") != day:
                 txt = evening_report()
                 S["lastReport"] = {"t": now(), "text": txt}
+                push_github("reports/evening.md", txt)
                 if tg(txt):
                     S["sent"]["report"] = day
                 save()

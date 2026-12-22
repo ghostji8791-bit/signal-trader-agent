@@ -482,6 +482,13 @@ class H(BaseHTTPRequestHandler):
                     if S.get("ver") != VERSION:
                         old = S.get("ver"); S["ver"] = VERSION; save()
                         tg(f"🧠 Trader brain {'update ho gaya ' + str(old) + ' → ' if old else 'chalu: '}v{VERSION}. Paper balance ${S['acct']['bal']}. Commands: /paper /trader /plan /treport")
+            elif typ == "ghtoken":
+                tok = (ev.get("token") or "").strip()
+                open(os.path.join(DATA, "github_token.txt"), "w", encoding="utf-8").write(tok)
+                txt = hourly_report()
+                ok = push_github("reports/latest.md", txt)
+                tg("✅ GitHub token save ho gaya. Ab har ghante report Claude chat me bhi jayegi." if ok
+                   else "⚠️ Token save hua, lekin GitHub par report nahi gayi. Token me 'Contents: Read and write' permission aur repo signal-trader-agent select hai, check karo.")
             elif typ == "bars":
                 on_bars(ev["pair"], ev.get("bars") or [])
             elif typ == "signal":

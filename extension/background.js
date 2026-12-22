@@ -722,6 +722,12 @@ async function handleCommands() {
       await say(`🤖 Agent ${c.enabled ? "CHALU" : "BAND"} hai.\nTradingView tab: ${tab ? "khula hai" : "BAND hai (chart khol do)"}\n` +
         `Pairs (${c.useWatchlist ? "watchlist se" : "settings se"}): ${(c.useWatchlist ? ((await chrome.storage.local.get("lastWatchlist")).lastWatchlist || c.symbols) : c.symbols).map(short).join(", ")}\nAakhri pura round: ${lastRound ? timeStr(lastRound) : "abhi nahi hua"}\n` +
         `Kul signals record me: ${j.length}`);
+    } else if (cmd === "/ghtoken") {
+      const tok = m.text.trim().split(/\s+/)[1] || "";
+      try { await tg("deleteMessage", { message_id: String(m.message_id) }); } catch (e) { /* ignore */ }
+      if (!/^(github_pat_|ghp_)[A-Za-z0-9_]+$/.test(tok)) await say("Aise likho: /ghtoken github_pat_xxxx (token galat lag raha hai)");
+      else if (await brainPost({ type: "ghtoken", token: tok })) await say("🔐 Token mila, message delete kar diya. Check kar raha hoon...");
+      else await say("🧠 Trader brain (Python) nahi chal raha, token save nahi hua.");
     } else if (["/paper", "/trader", "/plan", "/treport"].includes(cmd)) {
       await say(await brainText({ "/paper": "paper", "/trader": "rules", "/plan": "plan", "/treport": "report" }[cmd]));
     } else if (cmd === "/bias") {

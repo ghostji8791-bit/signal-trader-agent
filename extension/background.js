@@ -246,12 +246,14 @@ async function agentTab() {
       const t = await chrome.tabs.get(agentTabId);
       if (t && /tradingview\.com\/chart/.test(t.url || t.pendingUrl || "")) {
         const w = await chrome.windows.get(t.windowId, { populate: true });
-        // Aap is window ko dekh/use kar rahe ho (minimize nahi hai, ya isme doosre tab bhi hain)
-        // -> ye window aapki. Agent apne liye nayi chhupi window kholega.
-        if (w.state === "minimized" && w.tabs.length === 1) {
+        const { userWins = [] } = await chrome.storage.local.get("userWins");
+        // Aapne is window ko kabhi chhua (focus kiya) ya isme doosre tab khole -> ye hamesha ke liye aapki.
+        const mine = userWins.includes(w.id) || w.focused || w.tabs.length > 1;
+        if (!mine) {
           if (t.discarded) await chrome.tabs.reload(t.id);
           return t;
         }
+        if (!userWins.includes(w.id)) await chrome.storage.local.set({ userWins: [...userWins, w.id].slice(-50) });
         await log("Agent wali window aap use kar rahe ho - wo aapke liye chhod di, agent nayi chhupi window khol raha hai.");
       }
     } catch (e) { /* tab band ho gaya */ }
@@ -1347,7 +1349,14 @@ chrome.runtime.onInstalled.addListener(async (details) => {
     await chrome.storage.local.remove("updatedFrom");
   }
 });
+// Aap jis window par click/focus karte ho, wo aapki - agent use kabhi use nahi karega
+chrome.windows.onFocusChanged.addListener(async (wid) => {
+  if (wid === chrome.windows.WINDOW_ID_NONE) return;
+  const { userWins = [] } = await chrome.storage.local.get("userWins");
+  if (!userWins.includes(wid)) await chrome.storage.local.set({ userWins: [...userWins, wid].slice(-50) });
+});
 chrome.runtime.onStartup.addListener(async () => {
+  await chrome.storage.local.remove("userWins");   // restart ke baad window number naye hote hain
   ensureAlarm();
   const c = await getCfg();
   if (c.autoStart !== false && !c.enabled) await setCfg({ enabled: true });

@@ -20,6 +20,14 @@ async function brainGet(path) {
 async function brainHello(c) { return brainPost({ type: "hello", token: c.token, chatId: c.chatId }); }
 async function brainPull() {
   const s = await brainGet("/state");
+  // Desktop app ka "Chalu karo / Pause karo" button
+  if (s && s.extCmd) {
+    const { extCmdId } = await chrome.storage.local.get("extCmdId");
+    if (extCmdId !== s.extCmd.id) {
+      await chrome.storage.local.set({ extCmdId: s.extCmd.id });
+      if (Date.now() / 1000 - s.extCmd.id < 600) { await setCfg({ enabled: s.extCmd.cmd === "resume" }); await log("Desktop app se: " + s.extCmd.cmd); }
+    }
+  }
   await chrome.storage.local.set({ brain: s ? { ...s, ok: true, at: Date.now() } : { ok: false, at: Date.now() } });
 }
 async function brainText(cmd) {

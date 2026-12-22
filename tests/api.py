@@ -1,0 +1,73 @@
+# Nakli Shark server par poora test: koi asli order ya asli key nahi.
+import os,sys,time,json,shutil,urllib.request as U,threading
+import tempfile; HERE=os.path.dirname(os.path.abspath(__file__)); BB=tempfile.mkdtemp(); FAILS=[]
+os.environ.update(ST_BASE=BB,ST_PORT="8799",ST_SHARK_BASE="http://127.0.0.1:9911")
+os.makedirs(os.path.join(BB,"data")); json.dump({"acct":{"bal":15025,"start":10000},"trades":[{"taken":True,"status":"CLOSED"}],"tg":{"token":None},"bias":{}},open(os.path.join(BB,"data","state.json"),"w"))
+sys.path[:0]=[HERE,os.path.join(HERE,"..","trader")]
+import mock; mock.start(); import brain as B, live, shark, market; shark.LIMIT.n=9999
+msgs=[]; B.tg=lambda m:msgs.append(m) or True
+assert B.S["acct"]["bal"]==10000 and B.S["oldAcct"]["bal"]==15025 and os.path.exists(os.path.join(BB,"data","state_purana_v1.json"))
+threading.Thread(target=B.main,daemon=True).start(); time.sleep(1.5)
+def req(p,b=None,h={},tok=True,m=None):
+    r=U.Request("http://127.0.0.1:8799"+p,json.dumps(b).encode() if b is not None else None,{**({"X-ST-Token":B.TOKEN} if tok else {}),**h},method=m)
+    try: x=U.urlopen(r); return x.status,json.loads(x.read())
+    except U.HTTPError as e: return e.code,json.loads(e.read())
+def ok(n,c):
+    print("OK " if c else "FAIL",n.encode("ascii","ignore").decode())
+    if not c: FAILS.append(n)
+# --- suraksha
+ok("bina token api band",req("/api/state",tok=False)[0]==403)
+ok("doosri website ka POST band",req("/ev",{"type":"hello"},{"Origin":"https://evil.com"},False)[0]==403)
+ok("doosra Host band (DNS rebinding)",req("/api/state",h={"Host":"evil.com:8799"})[0]==403)
+ok("extension chalta hai",req("/ev",{"type":"hello"},{"Origin":"chrome-extension://abc"},False)[0]==200)
+ok("extension token bina live nahi",req("/api/live/on",{"on":True},{"Origin":"chrome-extension://abc"},False)[0]==403)
+ok("path traversal band",req("/ui/../brain.py",tok=False)[0]==404)
+# --- jodna
+ok("galat key",req("/api/live/connect",{"key":"k","secret":"x"})[0]==400 and not live.API["c"])
+s,j=req("/api/live/connect",{"key":"k","secret":"sekret"}); ok("sahi key "+str(j),s==200)
+ok("key state/log me nahi","sekret" not in open(B.STATE_F,encoding="utf-8").read()+json.dumps(req("/api/state")[1]))
+# --- quote
+px=market.klines("XAUUSD","1",60)[0][-1][4]
+q=req("/api/live/quote",{"pair":"XAUUSD","side":"BUY","sl":px-20,"tp":px+40})[1]["r"]; print(q)
+ok("SL risk ~0.5% = 250 INR",240<=q["loss"]<=250.01)
+ok("bina SL order nahi",req("/api/live/quote",{"pair":"XAUUSD","side":"BUY","sl":px+20,"tp":px+40})[0]==400)
+ok("mode band to manual nahi",req("/api/live/manual",{"pair":"XAUUSD","side":"BUY","sl":px-20,"tp":px+40})[0]==400)
+req("/api/live/on",{"on":True})
+m=req("/api/live/manual",{"pair":"XAUUSD","side":"BUY","sl":px-20,"tp":px+40})[1]["r"]
+placed=lambda:[b for p,b in mock.ST["log"] if "place-order" in p]
+ok("card banne se order nahi gaya",len(placed())==0)
+live.verify_sl.__defaults__=(0.2,)
+print(req("/api/live/approve",{"id":m["id"]})); time.sleep(1.2)
+p=live.find(m["id"]); print(p["status"],p["msg"],placed())
+ok("haan ke baad 1 order, SL ke saath",p["status"]=="PLACED" and p["slOk"] and len(placed())==1 and placed()[0]["stopLossPrice"]>0)
+ok("dobara haan nahi chalta",req("/api/live/approve",{"id":m["id"]})[0]==400 and len(placed())==1)
+req("/api/live/close",{"id":"p1"}); ok("trade band",mock.ST["pos"]==[])
+# --- agent ka card
+B.S["cfg"]["maxCostR"]=9
+def sig(t,e,sl): return {"type":"signal","pair":"XAUUSD","side":"BUY","t":t,"entry":e,"sl":sl,"tp":e+2*(e-sl),"within":3,"shape":{"oppPct":5}}
+B.S["lastPrice"]["XAUUSD"]=px; t=int(time.time())//300*300
+req("/ev",sig(t-600,px+3,px-15),tok=False); ok("paper record kachcha: asli card nahi",not [x for x in live.L()["props"] if x["src"]=="agent"])
+for i in range(40): B.S["trades"].append({**B.make_trade({"pair":"ETHUSD","side":"BUY","t":i,"entry":10,"sl":9,"tp":12},True,1,["pair:ETHUSD"],""),"status":"CLOSED","R":1.8 if i%2 else -1.1,"gross":1,"cost":.1,"closedAt":time.time()-90000,"pnl":1})
+B.S["rules"].clear(); B.S["lastPrice"]["XAUUSD"]=px
+req("/ev",sig(t,px+3,px-15),tok=False); a=[x for x in live.L()["props"] if x["src"]=="agent"]; ok("ab card bana",len(a)==1); a=a[0]
+req("/api/live/approve",{"id":a["id"]}); time.sleep(.3); ok("entry tak ruka hai",a["status"]=="ARMED" and len(placed())==2)
+mock.ST["force"]={"XAUUSDT":a["entry"]+.5}; market._cache.clear(); time.sleep(5); print(a["status"],a["msg"]); ok("entry aate hi order",a["status"]=="PLACED" and len(placed())==3)
+# --- gadbad
+def man(): 
+    x=req("/api/live/manual",{"pair":"XAUUSD","side":"BUY","sl":px-20,"tp":px+60}); return x[1].get("r") or x
+mock.ST["pos"]=[]; mock.ST["orders"]=[]; mock.ST["mode"]="nosl"; x=man(); req("/api/live/approve",{"id":x["id"]}); time.sleep(2); y=live.find(x["id"]); ok("SL na lage to khatra dikhe: "+y["msg"],y["slOk"] is False and any("🚨" in z for z in msgs))
+mock.ST["pos"]=[]; mock.ST["mode"]="reject"; x=man(); req("/api/live/approve",{"id":x["id"]}); y=live.find(x["id"]); ok("reject: "+y["msg"],y["status"]=="FAILED")
+n=len(placed()); mock.ST["mode"]="timeout"; x=man(); 
+o=shark._http; shark._http=lambda *a,**k:o(*a,**{**k,"timeout":1}); req("/api/live/approve",{"id":x["id"]}); time.sleep(4); y=live.find(x["id"]); ok("timeout: dobara nahi bheja: "+y["status"],y["status"]=="UNKNOWN" and len(placed())==n+1)
+shark._http=o; mock.ST["mode"]="ok"; mock.ST["pos"]=[]; mock.ST["bal"]=48900; live.refresh(True); ok("2% loss par lock",bool(live.L()["lock"]) and req("/api/live/manual",{"pair":"XAUUSD","side":"BUY","sl":px-20})[0]==400)
+mock.ST["pos"]=[{"positionId":"z","contractPair":"XAUUSDT","quantity":1,"positionType":"LONG"}]; s,j=req("/api/live/stop",{}); ok("sab roko",s==200 and mock.ST["pos"]==[] and not live.L()["on"])
+# --- app paper + chart
+s,j=req("/api/paper/order",{"pair":"BTCUSD","side":"BUY","sl":48000,"tp":50500}); ok("paper order",s==200)
+s,j=req("/api/chart?pair=XAUUSD&tf=15"); ok(f"future candles {j['fc'] and (j['fc']['pUp'],j['fc']['k'],len(j['fc']['candles']))}",bool(j["fc"]))
+print(open(B.LOG_F,encoding="utf-8").read()[-1500:] if "Traceback" in open(B.LOG_F,encoding="utf-8").read() else "log saaf")
+
+if os.name=="nt":
+    raw=open(live.keyfile()).read(); ok("Windows tijori: key band hai aur khulti hai",'"dpapi"' in raw and B.live.vault.load(live.keyfile())["secret"]=="sekret")
+    import run, app; ok("Edge ya Chrome mila: "+str(app.browser()),bool(app.browser()))
+    run.BASE,run.DATA,run.APP=BB,os.path.join(BB,"data"),os.path.join(HERE,".."); ok("desktop icon",run.ensure_shortcut() and os.path.exists(os.path.join(os.environ["USERPROFILE"],"Desktop","Signal Trader.lnk"))); print(open(run.LOG,encoding="utf-8").read() if os.path.exists(run.LOG) else "")
+print("FAIL:",FAILS); os._exit(1 if FAILS else 0)

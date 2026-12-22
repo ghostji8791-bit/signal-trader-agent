@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="hi-Latn">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="st-token" content="%%TOKEN%%"><meta name="theme-color" content="#0b2230">
+<title>Signal Trader</title>
+<link rel="icon" href="/ui/icon.png"><link rel="manifest" href="/ui/manifest.json"><link rel="stylesheet" href="/ui/style.css?v=%%V%%">
+</head>
+<body>
+<div id="boot" aria-hidden="true"><canvas id="bootc"></canvas><p id="boott">Signal Trader</p></div>
+<div id="app">
+  <header id="top">
+    <div class="brand"><canvas id="logo" width="56" height="56"></canvas><b>Signal Trader</b></div>
+    <nav id="nav">
+      <button data-v="cockpit" class="on">Cockpit</button><button data-v="trades">Trades</button><button data-v="seekh">Seekh<i id="nsugg"></i></button><button data-v="report">Report</button><button data-v="set">Settings</button>
+    </nav>
+    <div id="money"><div><span>Paper balance</span><b id="bal" class="num">–</b></div><div><span>Aaj</span><b id="tod" class="num">–</b></div><div id="lbal" hidden><span>Shark balance</span><b id="lbalv" class="num">–</b></div></div>
+    <div id="eyes" title=""></div>
+    <div id="mode" role="group" aria-label="Trade mode"><button data-m="paper" class="on">Paper</button><button data-m="live">Asli</button><i></i></div>
+    <button id="stop" hidden>Sab roko</button>
+  </header>
+  <div id="banner" hidden></div>
+
+  <main id="v-cockpit" class="view on">
+    <section id="left">
+      <div class="sonarbox"><canvas id="sonar"></canvas></div>
+      <div id="pairs"></div>
+    </section>
+    <section id="mid">
+      <div id="chead"><b id="cpair">–</b><span id="cprice" class="num">–</span><div id="tfs"></div><div id="fcbox"></div></div>
+      <div id="cwrap"><canvas id="chart"></canvas><div id="ctip" hidden></div><div id="cempty" hidden></div></div>
+      <div id="open"></div>
+    </section>
+    <section id="right">
+      <div id="perm"></div>
+      <div id="soch"><h2>Soch <canvas id="wave" width="120" height="28"></canvas></h2><div id="now"></div><div id="past"></div></div>
+      <form id="ticket" autocomplete="off">
+        <div class="side"><button type="button" data-s="BUY" class="on">BUY</button><button type="button" data-s="SELL">SELL</button></div>
+        <div class="row3"><label>SL<input id="tsl" inputmode="decimal"></label><label>Target<input id="ttp" inputmode="decimal"></label><label>Risk %<input id="trk" inputmode="decimal" value="1"></label></div>
+        <p id="tinfo"></p><button id="tgo" class="go">Paper trade lagao</button>
+      </form>
+    </section>
+  </main>
+
+  <main id="v-trades" class="view"><div class="wrap">
+    <div class="hrow"><h1>Trades</h1><p id="tsum"></p></div>
+    <div class="eqbox"><canvas id="eq"></canvas><div id="eqtip" hidden></div></div>
+    <div id="tfil" class="fil"></div><div id="tlist"></div>
+  </div></main>
+
+  <main id="v-seekh" class="view"><div class="wrap two">
+    <div><h1>Loss se kya seekha</h1><div id="causes"></div><h2>Record: kaunsa trade chalta hai</h2><p class="hint">Bindu ausat hai, patti uski galti ki gunjaish. Patti zero ko kaat rahi ho to abhi pakka nahi.</p><div id="tags"></div></div>
+    <div><h1>Sujhav</h1><div id="sugg"></div><h2>Rules jo abhi lage hain</h2><div id="rules"></div><h2>Seekhne ki diary</h2><div id="learn"></div></div>
+  </div></main>
+
+  <main id="v-report" class="view"><div class="wrap two"><div><h1>Is ghante</h1><pre id="rhour"></pre></div><div><h1>Shaam ki report</h1><pre id="reve"></pre></div></div></main>
+
+  <main id="v-set" class="view"><div class="wrap two">
+    <div><h1>Shark Exchange</h1><div id="sshark"></div><h2>Asli trade ki seema</h2><div id="slive"></div></div>
+    <div><h1>Paper trade aur agent</h1><div id="scfg"></div><h2>Chrome wali aankh</h2><div id="sext"></div><h2>App</h2><div id="sapp"></div></div>
+  </div></main>
+</div>
+<div id="toast" role="status" aria-live="polite"></div>
+<script src="/ui/app.js?v=%%V%%"></script>
+</body></html>

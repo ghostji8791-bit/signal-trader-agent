@@ -1,3 +1,5 @@
 secret.json
 __pycache__/
 *.pyc
+*.dat
+state*.json

@@ -156,6 +156,35 @@ def ensure_startup():
     except Exception as e:
         log(f"startup error {e}")
 
+def ensure_shortcut():
+    """Desktop par 'Signal Trader' icon (ek hi baar; aap hata do to dobara nahi banega)."""
+    flag = os.path.join(DATA, "shortcut_v2.ok")
+    if os.name != "nt" or os.path.exists(flag):
+        return False
+    q = lambda s: "'" + s.replace("'", "''") + "'"
+    ps = ("$w=New-Object -ComObject WScript.Shell;foreach($d in @([Environment]::GetFolderPath('Desktop'),[Environment]::GetFolderPath('Programs'))){"
+          "$s=$w.CreateShortcut((Join-Path $d 'Signal Trader.lnk'));$s.TargetPath=" + q(pythonw()) + ";$s.Arguments=" + q('"' + os.path.join(APP, "trader", "app.py") + '"')
+          + ";$s.WorkingDirectory=" + q(BASE) + ";$s.IconLocation=" + q(os.path.join(APP, "trader", "icon.ico")) + ";$s.Description='Signal Trader';$s.Save()}")
+    try:
+        r = subprocess.run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", ps], capture_output=True, timeout=60, creationflags=0x08000000)
+        if r.returncode == 0:
+            open(flag, "w").write("1"); log("Desktop icon bana diya"); return True
+        log("Desktop icon error: " + r.stderr.decode("utf-8", "replace")[:300])
+    except Exception as e:
+        log(f"Desktop icon error {e}")
+    return False
+
+def live_busy():
+    """Asli trade mode chalu ho to update khud nahi lagta - app me poochta hai."""
+    try:
+        L = json.load(open(os.path.join(DATA, "state.json"), encoding="utf-8")).get("live") or {}
+        return bool(L.get("on"))
+    except Exception:
+        return False
+
+def flag(name):
+    return os.path.join(DATA, name)
+
 def single_instance():
     s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     try:
@@ -176,23 +205,32 @@ def main():
     if not lock:
         return   # pehle se chal raha hai
     ensure_startup()
+    first = ensure_shortcut()
     log(f"Launcher chalu, version {local_version()}")
     try:
         sync_extension()
     except Exception as e:
         log(f"extension sync error {e}")
     brain = start_brain()
+    for f in ("update_ready.txt", "update_now.txt"):
+        try: os.remove(flag(f))
+        except OSError: pass
+    if first:      # pehli baar naya app khud khol kar dikhao
+        time.sleep(4); subprocess.Popen([pythonw(), os.path.join(APP, "trader", "app.py")], cwd=BASE)
     last_check = 0
     while True:
         if brain.poll() is not None:
             log("Brain ruk gaya tha, dobara chala raha hoon")
             time.sleep(5)
             brain = start_brain()
-        if time.time() - last_check > 300:
+        go = os.path.exists(flag("update_now.txt"))
+        if go or time.time() - last_check > 300:
             last_check = time.time()
             try:
                 rv, lv = remote_version(), local_version()
-                if rv and rv != lv:
+                if rv and rv != lv and live_busy() and not go:
+                    open(flag("update_ready.txt"), "w").write(rv)
+                elif rv and rv != lv:
                     log(f"Naya update mila {lv} -> {rv}")
                     install_from_github()
                     brain.terminate()
@@ -203,6 +241,7 @@ def main():
                     subprocess.Popen([pythonw(), os.path.join(APP, "trader", "run.py")], cwd=BASE, creationflags=flags)
                     log("Update ho gaya, naya launcher chala diya")
                     return
+                elif go: os.remove(flag("update_now.txt"))
             except Exception as e:
                 log(f"Update check nahi hua: {e}")
         time.sleep(10)

@@ -1,0 +1,14 @@
+name: windows
+on:
+  push:
+    branches: [main, v2-test]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - run: python tests/api.py
+        env: {PYTHONIOENCODING: utf-8}

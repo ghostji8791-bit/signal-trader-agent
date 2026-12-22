@@ -1,23 +1,27 @@
 # -*- coding: utf-8 -*-
 """
 Signal Trader - day trader ka dimaag (Python, sirf built-in libraries).
-Chrome extension (aankh) TradingView se data bhejta hai -> ye faisla karta hai:
-  - Trade lena chahiye ya nahi (bias 1D/4H/1H/15m + seekhe hue rules)
-  - Paper trading (nakli paise, asli order kabhi nahi)
-  - Har result se seekhna, subah ka plan, shaam ki report
-Telegram par message bhejta hai. Extension se http://127.0.0.1:8765 par baat.
+Chrome extension (aankh) TradingView se signal bhejta hai -> ye faisla karta hai:
+  - Trade lena chahiye ya nahi (bias + fees + seekhe hue rules), har kadam "soch" me likhta hai
+  - Paper trading: fees kaat kar, asli jaisi entry price par
+  - Har loss ki wajah nikalta hai, saboot ke saath sujhav deta hai
+  - Asli trade (Shark Exchange): sirf aapki har-trade permission se -> live.py
+Desktop app: http://127.0.0.1:8765/app   (sirf isi PC se khulta hai)
 """
-import json, os, sys, time, threading, urllib.request, urllib.parse, datetime, traceback
+import json, os, sys, time, threading, urllib.request, urllib.parse, datetime, traceback, secrets, shutil, mimetypes, math
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import market, live, shark
 
+HERE = os.path.dirname(os.path.abspath(__file__))
 BASE = os.environ.get("ST_BASE") or os.path.join(os.path.expanduser("~"), "Documents", "SignalTrader")
 DATA = os.path.join(BASE, "data")
 os.makedirs(DATA, exist_ok=True)
 STATE_F = os.path.join(DATA, "state.json")
 LOG_F = os.path.join(DATA, "brain.log")
-PORT = 8765
-VERSION = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "version.txt")).read().strip() \
-    if os.path.exists(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "version.txt")) else "dev"
+PORT = int(os.environ.get("ST_PORT", 8765))
+try: VERSION = open(os.path.join(HERE, "..", "version.txt")).read().strip()
+except Exception: VERSION = "dev"
+TOKEN = secrets.token_urlsafe(24)          # har start par naya; sirf app ki apni window ko milta hai
 
 LOCK = threading.RLock()
 
@@ -29,6 +33,9 @@ def ist(t=None):
     # PC ka time India ka hai (IST)
     return datetime.datetime.fromtimestamp(t or now())
 
+def today():
+    return ist().strftime("%Y-%m-%d")
+
 def log(msg):
     line = f"[{ist().strftime('%d/%m %H:%M:%S')}] {msg}"
     try:
@@ -39,32 +46,54 @@ def log(msg):
     except Exception:
         pass
 
+START_RULES = {"bias:counter": "skip", "rej:big": "skip", "time:night": "skip"}   # pichhli research se
+CFG = {"riskPct": 1.0, "rr": 2.0, "slMult": 1.0, "be": True, "takerPct": 0.05, "gst": 18.0, "slipPct": 0.01,
+       "maxCostR": 0.35, "maxSame": 2, "dayStopR": 4.0, "coolN": 3, "coolMin": 60, "sound": True, "motion": True}
+CFG_LIM = {"riskPct": (0.1, 3), "rr": (1, 5), "slMult": (0.5, 3), "takerPct": (0, 0.5), "gst": (0, 30), "slipPct": (0, 0.2),
+           "maxCostR": (0.05, 2), "maxSame": (1, 10), "dayStopR": (1, 20), "coolN": (2, 10), "coolMin": (0, 480)}
 DEFAULT_STATE = {
-    "acct": {"bal": 10000.0, "start": 10000.0, "riskPct": 1.0},
+    "engine": 2,
+    "acct": {"bal": 10000.0, "start": 10000.0, "riskPct": 1.0, "since": None},
+    "curve": [],           # [t, balance]
+    "cfg": {},
     "trades": [],          # har signal (liya ho ya skip) yahan; skip wale "shadow" hain - sirf seekhne ke liye
-    "tags": {},            # tag -> {n, w, R}
-    "rules": {             # tag -> "skip" / "boost"   (shuru ke rules, pichhli research se)
-        "bias:counter": "skip",
-        "rej:big": "skip",
-        "time:night": "skip",
-    },
-    "learnLog": [],        # seekh me kya badla
-    "bias": {},            # pair -> bias (extension se)
-    "lastPrice": {},
+    "tags": {},            # tag -> {n, w, R, s2}
+    "rules": dict(START_RULES),
+    "userRules": {},       # aapke lagaye rules: tag -> skip / boost / off
+    "learnLog": [], "thoughts": [], "done": [],
+    "bias": {}, "lastPrice": {},
+    "fc": [], "fcStat": {},   # future candles: andaza aur uska record
+    "live": {},
     "tg": {"token": None, "chatId": None},
-    "sent": {},            # din ke messages (plan/report) dobara na jaye
-    "lastReport": None,
+    "sent": {}, "lastReport": None, "extCmd": None,
 }
+
+def fill(s):
+    for k, v in DEFAULT_STATE.items():
+        s.setdefault(k, json.loads(json.dumps(v)))
+    s["cfg"] = {**CFG, **s["cfg"]}
+    return s
 
 def load():
     try:
         with open(STATE_F, encoding="utf-8") as f:
             s = json.load(f)
-        for k, v in DEFAULT_STATE.items():
-            s.setdefault(k, json.loads(json.dumps(v)))
-        return s
+    except FileNotFoundError:
+        return fill({})
     except Exception:
-        return json.loads(json.dumps(DEFAULT_STATE))
+        try: shutil.copy2(STATE_F, STATE_F + ".kharab")
+        except Exception: pass
+        return fill({})
+    if s.get("engine") != 2:
+        # Purana hisaab fees ke bina tha aur entry price asli se behtar maan leta tha. Use sambhal kar rakho,
+        # naya sahi hisaab zero se shuru karo. Bias, Telegram, setting waise hi rahenge.
+        try: shutil.copy2(STATE_F, os.path.join(DATA, "state_purana_v1.json"))
+        except Exception: pass
+        old = {"bal": s.get("acct", {}).get("bal"), "start": s.get("acct", {}).get("start"),
+               "n": sum(1 for t in s.get("trades", []) if t.get("taken") and t.get("status") == "CLOSED")}
+        s = fill({k: s[k] for k in ("bias", "lastPrice", "tg", "sent", "ver") if k in s})
+        s["oldAcct"] = old
+    return fill(s)
 
 S = load()
 
@@ -73,7 +102,15 @@ def save():
         tmp = STATE_F + ".tmp"
         with open(tmp, "w", encoding="utf-8") as f:
             json.dump(S, f, ensure_ascii=False)
-        os.replace(tmp, STATE_F)
+        for i in range(5):
+            try: os.replace(tmp, STATE_F); break
+            except PermissionError: time.sleep(0.1)      # antivirus kabhi file pakad leta hai
+
+def think(kind, title, text, ok="info", pair=None, steps=None):
+    """Agent ki soch - app me line by line dikhti hai. Ye asli jaanch ka record hai, sajawat nahi."""
+    with LOCK:
+        i = S["thoughts"][-1]["i"] + 1 if S["thoughts"] else 1
+        S["thoughts"] = (S["thoughts"] + [{"i": i, "t": now(), "kind": kind, "title": title, "text": text, "ok": ok, "pair": pair, "steps": steps}])[-80:]
 
 # ---------------------------------------------------------------- telegram
 def tg(text):
@@ -135,145 +172,300 @@ TAG_NAME = {
     "m15:with": "15m bhi saath", "m15:against": "15m ulta (pullback)", "m15:flat": "15m range",
 }
 def tname(t):
-    return TAG_NAME.get(t, t.split(":", 1)[-1])
+    return TAG_NAME.get(t) or (f"{t[5:]} pair" if t.startswith("pair:") else t.split(":", 1)[-1])
+
+CRYPTO = ("BTC", "ETH", "SOL", "XRP", "BNB", "DOGE", "ADA", "LTC")
+
+def cost_side(pair):
+    """Ek taraf ka kharcha %: taker fee + GST + slippage. Shark ki asli fee mile to wahi."""
+    c = S["cfg"]; f = shark.fee_pct(market.CONTRACTS.get(market.sym(pair)) or {})
+    return (f if f is not None else c["takerPct"]) * (1 + c["gst"] / 100) + c["slipPct"]
+
+def cost_R(pair, entry, exit_, risk):
+    return cost_side(pair) / 100 * (entry + exit_) / risk if risk else 0
+
+def rule_of(tag):
+    u = S["userRules"].get(tag)
+    return None if u == "off" else u or S["rules"].get(tag)
+
+def expect(tags):
+    """Record ke hisaab se is tarah ke trade ka ausat (R, fees kaat kar). Kam data ho to 0 ki taraf kheencho."""
+    v = [(S["tags"][t]["R"] / (S["tags"][t]["n"] + 15), S["tags"][t]["n"]) for t in tags if S["tags"].get(t) and not t.startswith("side:")]
+    return (round(sum(x for x, _ in v) / len(v), 2), max(n for _, n in v)) if v else (0.0, 0)
 
 def decide(sig):
     tags, b = tags_for(sig)
-    reasons = []
-    skip = [t for t in tags if S["rules"].get(t) == "skip"]
-    if skip:
-        return False, 0, tags, b, "SKIP: " + ", ".join(tname(t) for t in skip)
-    size = 1.0
-    if "bias:mixed" in tags or "bias:none" in tags:
-        size = 0.5; reasons.append("trend saaf nahi, aadha size")
-    if "m15:against" in tags:
-        size = min(size, 0.5); reasons.append("15m abhi ulta hai, aadha size")
-    boosts = [t for t in tags if S["rules"].get(t) == "boost"]
-    if boosts and size >= 1:
-        size = 1.5; reasons.append("achha record: " + ", ".join(tname(t) for t in boosts))
-    if "bias:aligned" in tags:
-        reasons.insert(0, "1D/4H/1H ka trend saath hai")
-    return True, size, tags, b, "; ".join(reasons) or "theek setup"
+    c, st, no, size = S["cfg"], [], [], 1.0
+    def step(k, v, ok): st.append({"k": k, "v": v, "ok": ok})
+    # 1. bada trend
+    if b:
+        al = "bias:aligned" in tags; ct = "bias:counter" in tags
+        step("Bada trend (1D, 4H, 1H)", f"{b['final']}: {'saath hai' if al else 'ulta hai' if ct else 'saaf nahi'}", "yes" if al else "no" if ct else "half")
+        m = b["m15"]["dir"] * (1 if sig["side"] == "BUY" else -1)
+        step("15m ki chaal", "saath hai" if m > 0 else "abhi ulti hai" if m < 0 else "range", "yes" if m > 0 else "half")
+        if "bias:mixed" in tags or m < 0: size = 0.5
+    else:
+        step("Bada trend", "data nahi mila, aadha size", "half"); size = 0.5
+    # 2. signal candle
+    opp = (sig.get("shape") or {}).get("oppPct")
+    if opp is not None: step("Signal candle ki ulti wick", f"{round(opp)}%", "yes" if opp < 30 else "half" if opp < 50 else "no")
+    # 3. seekhe hue rules
+    bad = [t for t in tags if rule_of(t) == "skip"]; good = [t for t in tags if rule_of(t) == "boost"]
+    if bad: no.append("record kharab: " + ", ".join(tname(t) for t in bad)); step("Seekhe hue rules", "mat lo: " + ", ".join(tname(t) for t in bad), "no")
+    elif good: step("Seekhe hue rules", "achha record: " + ", ".join(tname(t) for t in good), "yes")
+    else: step("Seekhe hue rules", "koi rok nahi", "yes")
+    # 4. kharcha
+    risk = abs(sig["entry"] - sig["sl"]); cr = cost_R(sig["pair"], sig["entry"], sig["sl"], risk)
+    ok = cr <= c["maxCostR"]
+    step("Fees vs SL", f"kharcha risk ka {cr * 100:.0f}% (limit {c['maxCostR'] * 100:.0f}%)", "yes" if ok else "no")
+    if not ok: no.append(f"SL itna chhota hai ki fees hi risk ka {cr * 100:.0f}% kha jayegi")
+    # 5. anushasan
+    live_ = [t for t in S["trades"] if t["taken"] and t["status"] in ("PENDING", "OPEN")]
+    same = [t for t in live_ if t["side"] == sig["side"] and (t["pair"] == sig["pair"] or (t["pair"].startswith(CRYPTO) and sig["pair"].startswith(CRYPTO)))]
+    if len(same) >= c["maxSame"]:
+        no.append(f"pehle se {len(same)} ek jaise {sig['side']} trade chal rahe"); step("Ek hi taraf ke trade", f"{len(same)} chal rahe, sab saath doob sakte hain", "no")
+    td = [t for t in day_trades(ist().date()) if t["taken"] and t["status"] == "CLOSED"]
+    dR = sum(t["R"] for t in td)
+    if dR <= -c["dayStopR"]: no.append("aaj ki loss limit poori"); step("Aaj ki loss limit", f"{dR:+.1f}R, aaj bas", "no")
+    td.sort(key=lambda t: t["closedAt"]); last = td[-c["coolN"]:]
+    if len(last) == c["coolN"] and all(t["R"] < 0 for t in last) and now() - last[-1]["closedAt"] < c["coolMin"] * 60:
+        no.append(f"lagataar {c['coolN']} loss ke baad aaram"); step("Loss ke baad aaram", f"{int(c['coolMin'] - (now() - last[-1]['closedAt']) / 60)} minute baaki", "no")
+    ex, n = expect(tags)
+    step("Mera record kya kehta hai", f"aise trade ka ausat {ex:+.2f}R ({n} trade)" if n >= 5 else "abhi data kam hai", "half" if n < 5 else "yes" if ex > 0 else "no")
+    if no: return False, 0, tags, b, "; ".join(no), st
+    if good and size >= 1 and ex > 0: size = 1.5
+    why = "bada trend saath hai" if "bias:aligned" in tags else "trend saaf nahi, isliye aadha size"
+    if good: why += "; achha record: " + ", ".join(tname(t) for t in good)
+    return True, size, tags, b, why, st
+
+def make_trade(sig, take, size, tags, why, src="signal"):
+    risk = abs(sig["entry"] - sig["sl"])
+    return {"id": secrets.token_hex(5), "key": f"{sig['pair']}|{sig['side']}|{sig['t']}", "src": src, "pair": sig["pair"], "side": sig["side"], "t": sig["t"], "entry": sig["entry"],
+            "sl0": sig["sl"], "sl": sig["sl"], "tp": sig["tp"], "risk": risk, "rr": sig.get("rr", 2), "within": sig.get("within", 3), "res": sig.get("res", 300),
+            "taken": take, "size": size, "riskAmt": round(S["acct"]["bal"] * S["cfg"]["riskPct"] / 100 * size, 2) if take else 0, "tags": tags, "why": why,
+            "status": "PENDING", "barsSeen": 0, "lastT": sig["t"], "R": None, "gross": None, "pnl": 0, "opened": None, "closed": None, "closedAt": None,
+            "be": False, "useBe": S["cfg"]["be"], "mfe": 0, "mae": 0, "v": None, "track": 0, "cause": None}
 
 def on_signal(sig):
     key = f"{sig['pair']}|{sig['side']}|{sig['t']}"
+    c = S["cfg"]
     with LOCK:
-        if any(t["key"] == key for t in S["trades"]):
-            return
-        take, size, tags, b, why = decide(sig)
-        risk = abs(sig["entry"] - sig["sl"])
-        if risk <= 0:
-            return
-        riskAmt = round(S["acct"]["bal"] * S["acct"]["riskPct"] / 100 * size, 2) if take else 0
-        tr = {"key": key, "pair": sig["pair"], "side": sig["side"], "t": sig["t"], "entry": sig["entry"], "sl0": sig["sl"],
-              "sl": sig["sl"], "tp": sig["tp"], "risk": risk, "rr": sig.get("rr", 2), "within": sig.get("within", 3),
-              "taken": take, "size": size, "riskAmt": riskAmt, "tags": tags, "why": why, "status": "PENDING",
-              "barsSeen": 0, "lastT": sig["t"], "R": None, "pnl": 0, "opened": None, "closed": None, "be": False}
+        if any(t["key"] == key for t in S["trades"]): return
+        e, buy = sig["entry"], sig["side"] == "BUY"
+        risk = (e - sig["sl"]) if buy else (sig["sl"] - e)
+        if risk <= 0: return
+        risk *= c["slMult"]; sg = 1 if buy else -1       # aapke maane hue sujhav (SL / target) yahan lagte hain
+        sig = {**sig, "sl": e - sg * risk, "tp": e + sg * risk * c["rr"], "rr": c["rr"]}
+        take, size, tags, b, why, steps = decide(sig)
+        tr = make_trade(sig, take, size, tags, why)
         S["trades"].append(tr)
+        think("signal", f"{sig['pair']} {sig['side']}", ("LO: " if take else "MAT LO: ") + why, "yes" if take else "no", sig["pair"], steps)
         save()
-    bl = ""
-    if b:
-        bl = f"\nBias: {b['final']} | 1D: {b['d']['txt']} | 4H {ARROW(b['h4']['dir'])} 1H {ARROW(b['h1']['dir'])} 15m {ARROW(b['m15']['dir'])}"
+    f = lambda x: float(f"{x:.6g}")
     if take:
         msg = (f"🧠 TRADER KI RAAY: {sig['pair']} {sig['side']} → ✅ LO ({'pura' if size == 1 else 'aadha' if size < 1 else '1.5x'} size)\n"
-               f"Kyun: {why}{bl}\n📒 Paper trade: risk ${riskAmt} · entry {sig['entry']} · SL {sig['sl']} · TP {sig['tp']}")
+               f"Kyun: {why}\n📒 Paper: risk ${tr['riskAmt']} · entry {f(tr['entry'])} · SL {f(tr['sl'])} · TP {f(tr['tp'])}")
     else:
-        msg = f"🧠 TRADER KI RAAY: {sig['pair']} {sig['side']} → ⛔ MAT LO\n{why}{bl}\n(Main chupchap dekhunga ki skip karna sahi tha ya nahi.)"
-    log(msg.replace("\n", " | "))
-    tg(msg)
+        msg = f"🧠 TRADER KI RAAY: {sig['pair']} {sig['side']} → ⛔ MAT LO\n{why}\n(Main chupchap dekhunga ki skip karna sahi tha ya nahi.)"
+    log(msg.replace("\n", " | ")); tg(msg)
+    if take: live.propose(tr, S["lastPrice"].get(sig["pair"]) or sig.get("price"))
 
-def on_bars(pair, bars):
-    """bars: [[t,o,h,l,c], ...] chart ke timeframe ke. Pending/open trades aage badhao."""
-    events = []
+def _hit(buy, h, l, sl, tp):
+    if (l <= sl if buy else h >= sl): return "SL"        # dono chhue to SL maano (bura wala)
+    if tp and (h >= tp if buy else l <= tp): return "TP"
+
+def on_bars(pair, bars, src="signal"):
+    """bars: [[t,o,h,l,c], ...]. Aakhri candle chal rahi hoti hai, use nahi ginte."""
+    ev = []
+    if not bars: return
     with LOCK:
-        if bars:
-            S["lastPrice"][pair] = bars[-1][4]
+        S["lastPrice"][pair] = bars[-1][4]
         for tr in S["trades"]:
-            if tr["pair"] != pair or tr["status"] in ("CLOSED", "NOENTRY"):
-                continue
-            buy = tr["side"] == "BUY"
-            for (t, o, h, l, c) in bars:
-                if t <= tr["lastT"]:
-                    continue
-                # sirf band candles (aakhri candle chal rahi hai)
-                if t == bars[-1][0]:
-                    break
-                tr["lastT"] = t
-                if tr["status"] == "PENDING":
-                    tr["barsSeen"] += 1
-                    hit = h >= tr["entry"] if buy else l <= tr["entry"]
-                    if hit:
-                        tr["status"] = "OPEN"; tr["opened"] = t
-                        if tr["taken"]:
-                            events.append(f"📒 PAPER: {pair} {tr['side']} entry ho gayi @ {tr['entry']}")
-                    elif tr["barsSeen"] >= tr["within"]:
-                        tr["status"] = "NOENTRY"; tr["closed"] = t
-                        continue
-                    else:
-                        continue
-                # OPEN: pehle SL (safe maan kar), phir TP, phir trailing
-                slHit = l <= tr["sl"] if buy else h >= tr["sl"]
-                tpHit = h >= tr["tp"] if buy else l <= tr["tp"]
-                if slHit:
-                    R = ((tr["sl"] - tr["entry"]) if buy else (tr["entry"] - tr["sl"])) / tr["risk"]
-                    close_trade(tr, t, round(R, 2), "BE" if tr["be"] and abs(R) < 0.05 else "SL", events); break
-                if tpHit:
-                    close_trade(tr, t, float(tr["rr"]), "TP", events); break
-                oneR = tr["entry"] + tr["risk"] if buy else tr["entry"] - tr["risk"]
-                if not tr["be"] and (h >= oneR if buy else l <= oneR):
-                    tr["be"] = True; tr["sl"] = tr["entry"]
-                    if tr["taken"]:
-                        events.append(f"📒 PAPER: {pair} {tr['side']} 1:1 pahuncha, SL cost-to-cost kiya")
-                if t - tr["t"] > 8 * 3600:
-                    R = ((c - tr["entry"]) if buy else (tr["entry"] - c)) / tr["risk"]
-                    close_trade(tr, t, round(R, 2), "TIME", events); break
+            if tr["pair"] != pair or tr["src"] != src: continue
+            if tr["status"] not in ("PENDING", "OPEN") and not tr["track"]: continue
+            if bars[0][0] > tr["lastT"] and tr["status"] in ("PENDING", "OPEN") and tr["src"] == "signal":
+                tr.update(status="GAP", closed=now(), closedAt=now(), track=0)      # beech ka data hi nahi: andaza mat lagao
+                think("gap", f"{pair} {tr['side']}", "PC band tha, beech ki candles nahi mili. Ye trade hisaab me nahi gina.", "info", pair); continue
+            for x in bars[:-1]:
+                if x[0] > tr["lastT"]:
+                    tr["lastT"] = x[0]; step_bar(tr, *x[:5], ev)
+                    if tr["status"] not in ("PENDING", "OPEN") and not tr["track"]: break
         save()
-    for e in events:
-        tg(e)
+    for e in ev: tg(e)
 
-def close_trade(tr, t, R, why, events):
-    tr["status"] = "CLOSED"; tr["closed"] = t; tr["R"] = R; tr["exit"] = why
-    if tr["taken"]:
-        tr["pnl"] = round(R * tr["riskAmt"], 2)
-        S["acct"]["bal"] = round(S["acct"]["bal"] + tr["pnl"], 2)
-        icon = {"TP": "🎯", "SL": "🛑", "BE": "🟰", "TIME": "⏰"}.get(why, "•")
-        events.append(f"{icon} PAPER: {tr['pair']} {tr['side']} {why} → {R:+}R ({tr['pnl']:+} $) · Balance ${S['acct']['bal']}")
-    for tag in tr["tags"]:
-        s = S["tags"].setdefault(tag, {"n": 0, "w": 0, "R": 0.0})
-        s["n"] += 1; s["w"] += 1 if R > 0 else 0; s["R"] = round(s["R"] + R, 2)
-    learn()
-
-def learn(minN=10):
-    """Har tag ka record dekh kar rule badlo. Skip wale trades bhi gine jaate hain (shadow), isliye galat skip bhi pakda jata hai."""
-    for tag, s in S["tags"].items():
-        if s["n"] < minN or tag.startswith("side:"):
-            continue
-        avg = s["R"] / s["n"]
-        old = S["rules"].get(tag)
-        new = old
-        if avg <= -0.25:
-            new = "skip"
-        elif avg >= 0.4:
-            new = "boost"
-        elif old == "skip" and avg > 0.1:
-            new = None
-        elif old == "boost" and avg < 0.15:
-            new = None
-        if new != old:
-            if new:
-                S["rules"][tag] = new
+def step_bar(tr, t, o, h, l, c, ev):
+    buy = tr["side"] == "BUY"; sg = 1 if buy else -1
+    if tr["status"] == "PENDING":
+        tr["barsSeen"] += 1
+        if tr["src"] == "app": hit, fill_ = l <= tr["entry"] <= h, tr["entry"]
+        else:
+            hit = h >= tr["entry"] if buy else l <= tr["entry"]
+            fill_ = max(tr["entry"], o) if buy else min(tr["entry"], o)      # candle upar khuli to asli me mehnga hi milta
+        if hit and abs(fill_ - tr["entry"]) > 0.5 * tr["risk"]:
+            tr.update(status="NOENTRY", closed=t, closedAt=now(), noWhy="price entry se door khul gaya"); return
+        if not hit:
+            if tr["barsSeen"] >= tr["within"]: tr.update(status="NOENTRY", closed=t, closedAt=now(), noWhy=f"{tr['within']} candle me entry nahi aayi")
+            return
+        tr.update(status="OPEN", opened=t, entry=fill_, risk=abs(fill_ - tr["sl0"])); start_variants(tr)
+        if tr["taken"]: ev.append(f"📒 PAPER: {tr['pair']} {tr['side']} entry ho gayi @ {tr['entry']}")
+    if tr["status"] == "OPEN":
+        r = tr["risk"]
+        tr["mae"] = round(max(tr["mae"], sg * (tr["entry"] - (l if buy else h)) / r), 2)
+        w = _hit(buy, h, l, tr["sl"], tr["tp"])
+        if w == "SL":
+            px = min(tr["sl"], o) if buy else max(tr["sl"], o)               # gap me SL se bhi bura bhav milta hai
+            close_trade(tr, t, px, "BE" if tr["be"] else "SL", ev)
+        elif w == "TP": close_trade(tr, t, tr["tp"], "TP", ev)
+        else:
+            tr["mfe"] = round(max(tr["mfe"], sg * ((h if buy else l) - tr["entry"]) / r), 2)
+            if tr["useBe"] and not tr["be"] and tr["mfe"] >= 1:
+                tr["be"] = True; tr["sl"] = tr["entry"]
+                if tr["taken"]: ev.append(f"📒 PAPER: {tr['pair']} {tr['side']} 1:1 pahuncha, SL cost-to-cost kiya")
+            if t - tr["opened"] >= 8 * 3600: close_trade(tr, t, c, "TIME", ev)
+    elif tr["track"]:                                                        # band hone ke baad bhi dekho: SL chhota tha ya galat trade?
+        tr["track"] -= 1; p = tr.get("post")
+        if p and p["n"] < 24 and not p["tp"]:
+            p["n"] += 1
+            p["opp"] = round(max(p["opp"], sg * (tr["sl0"] - (l if buy else h)) / tr["risk"]), 2)
+            if (h >= tr["tp"] if buy else l <= tr["tp"]): p["tp"] = True; p["oppAtTp"] = p["opp"]
+            if p["n"] == 24 or p["tp"]: tr["cause"] = why_loss(tr)
+    for k, v in (tr["v"] or {}).items():
+        if v["R"] is None and tr["opened"] is not None:
+            w = _hit(buy, h, l, v["sl"], v["tp"])
+            if w: x = v["sl"] if w == "SL" else v["tp"]
+            elif t - tr["opened"] >= 8 * 3600: x = c
             else:
-                S["rules"].pop(tag, None)
-            txt = {"skip": f"Ab '{tname(tag)}' wale trade NAHI lunga ({s['n']} trade, avg {avg:+.2f}R)",
-                   "boost": f"'{tname(tag)}' wale trade achhe chal rahe, inme size badhaunga ({s['n']} trade, avg {avg:+.2f}R)",
-                   None: f"'{tname(tag)}' ka rule hata diya, ab normal ({s['n']} trade, avg {avg:+.2f}R)"}[new]
-            S["learnLog"].append({"t": now(), "txt": txt})
-            S["learnLog"] = S["learnLog"][-60:]
-            log("SEEKH: " + txt)
+                if v["be"] and sg * ((h if buy else l) - tr["entry"]) >= v["risk"]: v["sl"] = tr["entry"]
+                continue
+            v["R"] = round(sg * (x - tr["entry"]) / v["risk"] - cost_R(tr["pair"], tr["entry"], x, v["risk"]), 3)
+    if tr["track"] and tr["status"] == "CLOSED" and all(v["R"] is not None for v in (tr["v"] or {}).values()) and (not tr.get("post") or tr["post"]["n"] >= 24 or tr["post"]["tp"]):
+        tr["track"] = 0
+
+def start_variants(tr):
+    """Usi trade ko 4 aur tareekon se chupchap chalao: isi se saboot ke saath sujhav banta hai."""
+    e, r, sg, rr = tr["entry"], tr["risk"], 1 if tr["side"] == "BUY" else -1, tr["rr"]
+    mk = lambda risk, q, be: {"sl": e - sg * risk, "tp": e + sg * risk * q, "risk": risk, "be": be, "R": None}
+    tr["v"] = {"sl15": mk(r * 1.5, rr, tr["useBe"]), "rr15": mk(r, 1.5, tr["useBe"]), "rr3": mk(r, 3, tr["useBe"]), "be": mk(r, rr, not tr["useBe"])}
+
+def close_trade(tr, t, px, why, ev):
+    sg = 1 if tr["side"] == "BUY" else -1
+    gross = sg * (px - tr["entry"]) / tr["risk"]; cost = cost_R(tr["pair"], tr["entry"], px, tr["risk"])
+    R = round(gross - cost, 2)
+    tr.update(status="CLOSED", closed=t, closedAt=now(), exit=why, exitPx=px, gross=round(gross, 2), cost=round(cost, 2), R=R)
+    if tr["taken"]:
+        tr["pnl"] = round(R * tr["riskAmt"], 2); S["acct"]["bal"] = round(S["acct"]["bal"] + tr["pnl"], 2)
+        S["curve"] = (S["curve"] + [[now(), S["acct"]["bal"]]])[-3000:]
+        icon = {"TP": "🎯", "SL": "🛑", "BE": "🟰", "TIME": "⏰", "HATH": "✋"}.get(why, "•")
+        ev.append(f"{icon} PAPER: {tr['pair']} {tr['side']} {why} → {R:+}R fees kaat kar ({tr['pnl']:+} $) · Balance ${S['acct']['bal']}")
+        think("close", f"{tr['pair']} {tr['side']} band", f"{'Target' if why == 'TP' else 'SL' if why == 'SL' else 'Cost-to-cost' if why == 'BE' else 'Band'}: {R:+}R (fees {cost:.2f}R)", "yes" if R > 0 else "no", tr["pair"])
+    if tr["src"] != "app":
+        for tag in tr["tags"]:
+            s = S["tags"].setdefault(tag, {"n": 0, "w": 0, "R": 0.0, "s2": 0.0})
+            s["n"] += 1; s["w"] += 1 if R > 0 else 0; s["R"] = round(s["R"] + R, 3); s["s2"] = round(s["s2"] + R * R, 3)
+        learn()
+    tr["track"] = 120 if tr["v"] else 24
+    if R < 0: tr["post"] = {"tp": False, "opp": 0, "n": 0}
+
+CAUSE = {
+    "fees": ("Fees kha gayi", "Trade barabar chhoota ya halka profit tha, lekin fees ne loss bana diya."),
+    "slchhota": ("SL chhota tha", "SL lagne ke baad price target tak chala gaya. Direction sahi thi, jagah kam di."),
+    "wapas": ("Profit wapas de diya", "Trade 0.8R se zyada profit me gaya, phir palat kar SL laga."),
+    "ulta": ("Bade trend ke ulta", "1D/4H/1H ka trend doosri taraf tha."),
+    "range": ("Range me fansa", "Bada trend saaf nahi tha, market idhar-udhar ghoom raha tha."),
+    "seedha": ("Seedha ulta gaya", "Entry ke baad price ek chauthai bhi saath nahi chala."),
+    "aam": ("Aam loss", "Sab sahi tha, phir bhi SL laga. Har setup me kuch loss hote hain."),
+}
+def why_loss(tr):
+    p = tr.get("post") or {}
+    if (tr["gross"] or 0) >= -0.05 or tr["cost"] > 0.6: return "fees"
+    if p.get("tp") and p.get("oppAtTp", 9) <= 1: return "slchhota"
+    if tr["mfe"] >= 0.8: return "wapas"
+    if "bias:counter" in tr["tags"]: return "ulta"
+    if "bias:mixed" in tr["tags"]: return "range"
+    if tr["mfe"] < 0.25: return "seedha"
+    return "aam"
+
+def stat(s):
+    m = s["R"] / s["n"]; sd = math.sqrt(max(s["s2"] / s["n"] - m * m, 0.25)); return m, sd / math.sqrt(s["n"])
+
+def learn():
+    """Rule tabhi badalta hai jab saboot kaafi ho (ausat apni galti ki gunjaish se bada ho). 5-10 trade ke luck par nahi."""
+    for tag, s in S["tags"].items():
+        if s["n"] < 12 or tag.startswith("side:"): continue
+        m, se = stat(s); old = new = S["rules"].get(tag)
+        if m + 1.2 * se < 0: new = "skip"
+        elif s["n"] >= 20 and m - 1.6 * se > 0.05: new = "boost"
+        elif old == "skip" and m > 0.05: new = None
+        elif old == "boost" and m < 0.05: new = None
+        if new == old: continue
+        if new: S["rules"][tag] = new
+        else: S["rules"].pop(tag, None)
+        q = f"({s['n']} trade, ausat {m:+.2f}R)"
+        txt = {"skip": f"'{tname(tag)}' wale trade ab nahi lunga {q}", "boost": f"'{tname(tag)}' wale trade achhe chal rahe, size badhaunga {q}",
+               None: f"'{tname(tag)}' ka rule hataya, ab normal {q}"}[new]
+        S["learnLog"] = (S["learnLog"] + [{"t": now(), "txt": txt}])[-60:]
+        think("learn", "Naya sabak", txt, "yes"); log("SEEKH: " + txt)
+
+def suggestions():
+    """Saboot wale sujhav. Lagana ya na lagana aapka faisla."""
+    out, c = [], S["cfg"]
+    ts = [t for t in S["trades"] if t["status"] == "CLOSED" and t["src"] != "app"]
+    for k in ("sl15", "rr15", "rr3", "be"):
+        d = [(t["v"][k]["R"] - t["R"]) for t in ts if t.get("v") and t["v"].get(k) and t["v"][k]["R"] is not None and abs(t["rr"] - c["rr"]) < .01 and t["useBe"] == c["be"]]
+        if len(d) < 20: continue
+        m = sum(d) / len(d); sd = math.sqrt(sum((x - m) ** 2 for x in d) / len(d)); se = sd / math.sqrt(len(d))
+        if m <= 0.05 or m < 1.8 * se: continue
+        ap = {"sl15": {"slMult": min(3, round(c["slMult"] * 1.5, 2))}, "rr15": {"rr": 1.5}, "rr3": {"rr": 3.0}, "be": {"be": not c["be"]}}[k]
+        ttl = {"sl15": "SL thoda bada rakho (1.5 guna)", "rr15": "Target 1:1.5 kar do", "rr3": "Target 1:3 kar do", "be": "SL ko entry par lana " + ("band karo" if c["be"] else "chalu karo")}[k]
+        out.append({"id": "v:" + k, "title": ttl, "why": f"{len(d)} trade par dono tareeke saath chala kar dekhe: har trade me ausat {m:+.2f}R behtar.", "cfg": ap, "gain": round(m, 2), "n": len(d)})
+    for tag, s in S["tags"].items():
+        if s["n"] < 8 or tag.startswith("side:") or rule_of(tag) == "skip" or S["userRules"].get(tag): continue
+        m, se = stat(s)
+        if m + .5 * se < -0.1: out.append({"id": "r:" + tag, "title": f"'{tname(tag)}' wale trade band karo", "why": f"{s['n']} trade me {s['n'] - s['w']} loss, ausat {m:+.2f}R.", "rule": [tag, "skip"], "gain": round(-m, 2), "n": s["n"]})
+    by = {}
+    for t in ts[-300:]: by.setdefault(t["pair"], []).append(t["cost"])
+    for p, v in by.items():
+        a = sum(v) / len(v)
+        if len(v) >= 8 and a > 0.3 and rule_of("pair:" + p) != "skip": out.append({"id": "c:" + p, "title": f"{p} par fees bhaari hai", "why": f"Har trade me ausat {a:.2f}R sirf fees me jata hai. TradingView par bada timeframe (15m) rakho ya is pair ko band karo.", "rule": ["pair:" + p, "skip"], "gain": round(a, 2), "n": len(v)})
+    done = {d["id"] for d in S["done"] if now() - d["t"] < 3 * 86400}
+    return sorted([x for x in out if x["id"] not in done], key=lambda x: -x["gain"])[:6]
+
+# ---------------------------------------------------------------- aapke khud ke paper trade
+def app_order(d):
+    pair, side = d["pair"], d["side"]
+    k, src = market.klines(pair, "1", 60, ttl=2)
+    px = k[-1][4] if k else S["lastPrice"].get(pair)
+    if not px: raise ValueError("Is pair ka price abhi nahi mil raha")
+    if not k: raise ValueError("Is pair ki 1m candles nahi mil rahi, trade ka hisaab nahi rakh paunga")
+    e = float(d.get("entry") or px); sl, tp = float(d["sl"]), float(d["tp"])
+    buy = side == "BUY"
+    if (sl >= e or tp <= e) if buy else (sl <= e or tp >= e): raise ValueError("BUY me SL neeche aur target upar hota hai. SELL me ulta. SL/target theek karo.")
+    r = abs(e - sl)
+    tr = make_trade({"pair": pair, "side": side, "t": k[-1][0], "entry": e, "sl": sl, "tp": tp, "rr": round(abs(tp - e) / r, 2), "within": 240, "res": 60},
+                    True, 1.0, [f"pair:{pair}"], "Aapka khud ka trade", "app")
+    tr["riskAmt"] = round(S["acct"]["bal"] * min(max(float(d.get("riskPct") or 1), .1), 5) / 100, 2); tr["useBe"] = bool(d.get("be"))
+    tr["key"] = "app|" + tr["id"]
+    with LOCK:
+        if not d.get("entry"): tr.update(status="OPEN", opened=k[-1][0])
+        S["trades"].append(tr); think("manual", f"{pair} {side}", f"Aapka paper trade darj kiya. Fees risk ka {cost_R(pair, e, sl, r) * 100:.0f}% hai.", "info", pair); save()
+    return tr
+
+def app_close(tid):
+    with LOCK:
+        tr = next((t for t in S["trades"] if t["id"] == tid and t["status"] in ("OPEN", "PENDING")), None)
+        if not tr: raise ValueError("Ye trade ab chalu nahi hai")
+        ev = []
+        if tr["status"] == "PENDING": tr.update(status="NOENTRY", closed=now(), closedAt=now(), noWhy="aapne radd kiya")
+        else: close_trade(tr, now(), S["lastPrice"].get(tr["pair"]) or tr["entry"], "HATH", ev); tr["cause"] = why_loss(tr) if tr["R"] < 0 else None
+        save()
+    for e in ev: tg(e)
 
 # ---------------------------------------------------------------- reports
 def day_trades(day):
-    return [t for t in S["trades"] if t.get("closed") and ist(t["closed"]).date() == day]
+    return [t for t in S["trades"] if t.get("closedAt") and ist(t["closedAt"]).date() == day]
+
+def all_rules():
+    return {t: rule_of(t) for t in {**S["rules"], **S["userRules"]} if rule_of(t)}
 
 def morning_plan():
     if not S["bias"]:
@@ -282,7 +474,7 @@ def morning_plan():
     for p, b in S["bias"].items():
         side = "sirf BUY dekho" if b["final"].startswith("BUY") else "sirf SELL dekho" if b["final"].startswith("SELL") else "abhi ruko, range hai"
         lines.append(f"• {p}: {side} | 1D: {b['d']['txt']} | PDH {round(b['d']['pdh'], 2)} / PDL {round(b['d']['pdl'], 2)}")
-    rules = [f"{tname(k)} → {'mat lo' if v == 'skip' else 'size badhao'}" for k, v in S["rules"].items()]
+    rules = [f"{tname(k)} → {'mat lo' if v == 'skip' else 'size badhao'}" for k, v in all_rules().items()]
     if rules:
         lines.append("\n📏 Mere rules: " + "; ".join(rules))
     return "\n".join(lines)
@@ -297,7 +489,7 @@ def evening_report(day=None):
     w = sum(1 for t in taken if t["R"] > 0); l = sum(1 for t in taken if t["R"] < 0)
     out = [f"🧠 TRADER REPORT ({day.strftime('%d %b')})",
            f"Paper trade liye: {len(taken)} → {w} win, {l} loss, {len(taken) - w - l} cost-to-cost",
-           f"Aaj ka P&L: {pnl:+} $ ({sum(t['R'] for t in taken):+.1f}R) · Balance ${S['acct']['bal']} (shuru ${S['acct']['start']})"]
+           f"Aaj ka P&L (fees kaat kar): {pnl:+} $ ({sum(t['R'] for t in taken):+.1f}R) · Balance ${S['acct']['bal']} (shuru ${S['acct']['start']})"]
     byp = {}
     for t in taken:
         d = byp.setdefault(t["pair"], [0, 0, 0.0]); d[0] += 1; d[1] += t["R"] > 0; d[2] += t["R"]
@@ -324,7 +516,12 @@ def evening_report(day=None):
             out.append(f"• Sabse kharab: {tname(lo[1])} ({lo[2]['n']} trade, avg {lo[0]:+.2f}R)")
         else:
             out.append("• Abhi data kam hai, kuch din me seekh pakki hogi.")
-    out.append("\nKaro: bade trend (1D/4H/1H) ke saath trade. Mat karo: trend ke ulta, raat 2:30-5:30, badi ulti wick wali candle.")
+    cs = {}
+    for t in taken:
+        if t["R"] < 0 and t.get("cause"): cs[t["cause"]] = cs.get(t["cause"], 0) + 1
+    if cs: out.append("\n🩺 LOSS KYUN HUE:"); out += [f"• {CAUSE[k][0]}: {n}" for k, n in sorted(cs.items(), key=lambda x: -x[1])]
+    sg = suggestions()
+    if sg: out.append("\n💡 SUJHAV (app me ek click se lagao):"); out += [f"• {x['title']}: {x['why']}" for x in sg[:3]]
     out.append("(Ye paper trading hai - nakli paise. Asli trade aapka faisla.)")
     return "\n".join(out)
 
@@ -332,7 +529,7 @@ def hourly_report():
     t1 = now(); t0 = t1 - 3600
     with LOCK:
         sig = [t for t in S["trades"] if t0 <= t["t"] < t1 + 60]
-        closed = [t for t in S["trades"] if t.get("closed") and t0 <= t["closed"] <= t1 and t["status"] == "CLOSED"]
+        closed = [t for t in S["trades"] if t.get("closed") and t0 <= t["closedAt"] <= t1 and t["status"] == "CLOSED"]
         opened = [t for t in S["trades"] if t["taken"] and t["status"] == "OPEN"]
     d = ist()
     o = [f"⏰ GHANTE KI REPORT ({(d - datetime.timedelta(hours=1)).strftime('%H:%M')}–{d.strftime('%H:%M')})"]
@@ -406,13 +603,83 @@ def scheduler():
                 if tg(txt):
                     S["sent"]["report"] = day
                 save()
-            # 20 din se purane trades hatao
-            cut = now() - 20 * 86400
+            # 60 din se purane trades hatao
+            cut = now() - 60 * 86400
             with LOCK:
                 S["trades"] = [t for t in S["trades"] if t["t"] > cut]
         except Exception:
             log("scheduler: " + traceback.format_exc())
         time.sleep(30)
+
+CONN = {"ext": 0, "bars": 0}
+
+def feed():
+    """Peeche chalne wale kaam: price, bias (extension band ho to), aapke trade, future candles ka record, asli trade ki nigrani."""
+    n, last = 0, {}
+    def due(k, sec):
+        if now() - last.get(k, 0) >= sec: last[k] = now(); return True
+    while True:
+        try:
+            if not market.CONTRACTS and due("ct", 120) or due("ct6h", 21600): market.load_contracts()
+            live.watch()
+            if live.API["c"] and (live.L()["on"] or now() - UI["seen"] < 60): live.refresh()
+            if due("app", 15):
+                with LOCK: ps = {t["pair"]: min(x["lastT"] for x in S["trades"] if x["pair"] == t["pair"] and x["src"] == "app" and (x["status"] in ("PENDING", "OPEN") or x["track"]))
+                                 for t in S["trades"] if t["src"] == "app" and (t["status"] in ("PENDING", "OPEN") or t["track"])}
+                for p, lt in ps.items():
+                    k, src = market.klines(p, "1", min(1400, max(60, int((now() - lt) / 60) + 5)), ttl=10)
+                    if k and "purana" not in (src or ""): on_bars(p, [x[:5] for x in k], "app")
+            if due("px", 7) and now() - UI["seen"] < 120:
+                ps = pairs(); n += 1
+                if ps: market.klines(ps[n % len(ps)], "1", 60, ttl=20)
+            if due("bias", 45):
+                old = [p for p in pairs() if now() - S["bias"].get(p, {}).get("t", 0) / 1000 > 1500]
+                if old:
+                    x = market.bias(old[int(now()) % len(old)])
+                    if x: put_bias({x["pair"]: x})
+            if due("fc", 60): score_fc()
+        except Exception:
+            log("feed: " + traceback.format_exc())
+        time.sleep(3)
+
+def pairs():
+    ps = list(dict.fromkeys([*S["bias"], *S["lastPrice"]]))
+    return ps or ["XAUUSD", "BTCUSD", "ETHUSD", "SOLUSDT", "XRPUSD", "BNBUSD"]
+
+def put_bias(data):
+    with LOCK:
+        for p, x in data.items():
+            o = S["bias"].get(p)
+            if o and o["final"] != x["final"]:
+                think("bias", f"{p} ka rukh badla", f"{o['final']} se {x['final']}. 1D: {x['d']['txt']}. 4H {x['h4']['why']}, 1H {x['h1']['why']}.", "info", p)
+            if not o or x["t"] >= o.get("t", 0): S["bias"][p] = x
+        save()
+
+# ---- future candles: andaza lagao, baad me khud ko number do
+def make_fc(pair, tf, k):
+    f = market.forecast(k)
+    if not f: return None
+    key = f"{pair}|{tf}|{f['t']}"
+    f["dir"] = 1 if f["pUp"] >= 60 else -1 if f["pUp"] <= 40 else 0
+    with LOCK:
+        if not any(x["key"] == key for x in S["fc"]):
+            S["fc"] = (S["fc"] + [{"key": key, "pair": pair, "tf": tf, "t": f["t"], "base": f["base"], "dir": f["dir"], "end": f["t"] + f["step"] * f["H"], "lo": f["candles"][-1]["lo"], "hi": f["candles"][-1]["hi"]}])[-400:]
+    s = S["fcStat"].get(tf) or {"n": 0, "w": 0, "bn": 0, "bw": 0}
+    return {**f, "stat": s}
+
+def score_fc():
+    for x in list(S["fc"]):
+        if now() < x["end"] + market.TF[x["tf"]][1] + 5: continue
+        k, src = market.klines(x["pair"], x["tf"], 500, ttl=50)
+        m = {b[0]: b[4] for b in k}
+        with LOCK:
+            if x["end"] in m:
+                s = S["fcStat"].setdefault(x["tf"], {"n": 0, "w": 0, "bn": 0, "bw": 0}); e = m[x["end"]]
+                if x["dir"]: s["n"] += 1; s["w"] += 1 if (e - x["base"]) * x["dir"] > 0 else 0
+                s["bn"] += 1; s["bw"] += 1 if x["lo"] <= e <= x["hi"] else 0
+                S["fc"].remove(x)
+            elif now() - x["end"] > 86400: S["fc"].remove(x)
+        return      # ek baar me ek hi, taaki price limit na bhare
 
 def summary():
     with LOCK:
@@ -423,7 +690,7 @@ def summary():
         return {"version": VERSION, "bal": S["acct"]["bal"], "start": S["acct"]["start"],
                 "todayR": round(sum(t["R"] for t in ts), 2), "todayPnl": round(sum(t["pnl"] for t in ts), 2),
                 "todayN": len(ts), "todayW": sum(1 for t in ts if t["R"] > 0), "open": open_,
-                "rules": {tname(k): v for k, v in S["rules"].items()},
+                "rules": {tname(k): v for k, v in all_rules().items()}, "extCmd": S["extCmd"],
                 "learn": [x["txt"] for x in S["learnLog"][-5:]],
                 "lastReport": S["lastReport"]}
 
@@ -436,7 +703,7 @@ def text_cmd(cmd):
             o.append(f"• {t['pair']} {t['side']} {t['status']} entry {t['entry']} SL {t['sl']} TP {t['tp']}{' (cost-to-cost)' if t['be'] else ''}")
         return "\n".join(o)
     if cmd == "rules":
-        r = [f"• {tname(k)} → {'MAT LO' if v == 'skip' else 'size badhao'}" for k, v in S["rules"].items()]
+        r = [f"• {tname(k)} → {'MAT LO' if v == 'skip' else 'size badhao'}" for k, v in all_rules().items()]
         st = sorted(S["tags"].items(), key=lambda kv: -kv[1]["n"])[:12]
         o = ["🧠 TRADER KE RULES:"] + (r or ["(koi nahi)"]) + ["\n📊 Record (tag: trade, win, avg R):"]
         o += [f"• {tname(k)}: {v['n']}, {v['w']} win, {v['R'] / v['n']:+.2f}R" for k, v in st if v["n"]]
@@ -447,64 +714,206 @@ def text_cmd(cmd):
         return morning_plan() or "Bias abhi nahi aaya."
     return "Commands: /paper /trader /plan /treport"
 
+# ---------------------------------------------------------------- desktop app ka data
+UI = {"seen": 0}
+
+def slim(t):
+    return {k: t.get(k) for k in ("id", "src", "pair", "side", "t", "entry", "sl", "sl0", "tp", "rr", "taken", "size", "riskAmt", "why", "status", "R", "gross", "cost", "pnl", "opened", "closed", "closedAt", "exit", "exitPx", "be", "mfe", "mae", "cause", "noWhy")}
+
+def upnl(t):
+    p = market.PRICE.get(t["pair"]) if t["src"] == "app" else None
+    px = p["p"] if p else S["lastPrice"].get(t["pair"])
+    if t["status"] != "OPEN" or not px: return None
+    R = (1 if t["side"] == "BUY" else -1) * (px - t["entry"]) / t["risk"] - cost_R(t["pair"], t["entry"], px, t["risk"])
+    return {"px": px, "R": round(R, 2), "usd": round(R * t["riskAmt"], 2)}
+
+def app_state():
+    UI["seen"] = now()
+    with LOCK:
+        ts = S["trades"]; cl = [t for t in ts if t["taken"] and t["status"] == "CLOSED"]
+        td = [t for t in cl if ist(t["closedAt"]).date() == ist().date()]
+        causes = {}
+        for t in ts:
+            if t["status"] == "CLOSED" and t["R"] < 0 and t.get("cause"): causes[t["cause"]] = causes.get(t["cause"], 0) + 1
+        sh = [t for t in ts if not t["taken"] and t["status"] == "CLOSED"]
+        w, l = sum(t["R"] for t in cl if t["R"] > 0), -sum(t["R"] for t in cl if t["R"] < 0)
+        return {
+            "version": VERSION, "now": now(), "acct": S["acct"], "old": S.get("oldAcct"), "curve": S["curve"][-600:],
+            "today": {"n": len(td), "w": sum(1 for t in td if t["R"] > 0), "R": round(sum(t["R"] for t in td), 2), "usd": round(sum(t["pnl"] for t in td), 2)},
+            "all": {"n": len(cl), "w": sum(1 for t in cl if t["R"] > 0), "R": round(sum(t["R"] for t in cl), 2), "pf": round(w / l, 2) if l else None, "fees": round(sum(t["cost"] for t in cl), 2)},
+            "skip": {"n": len(sh), "saved": sum(1 for t in sh if t["R"] < 0), "missed": sum(1 for t in sh if t["R"] > 0), "R": round(sum(t["R"] for t in sh), 2)},
+            "open": [{**slim(t), "u": upnl(t)} for t in ts if t["taken"] and t["status"] in ("PENDING", "OPEN")],
+            "pairs": [{"p": p, "bias": S["bias"].get(p), "px": (market.PRICE.get(p) or {}).get("p") or S["lastPrice"].get(p), "cost": round(cost_side(p) * 2, 3)} for p in pairs()],
+            "thoughts": S["thoughts"][-40:], "learn": S["learnLog"][-20:][::-1], "causes": [{"k": k, "n": n, "name": CAUSE[k][0], "txt": CAUSE[k][1]} for k, n in sorted(causes.items(), key=lambda x: -x[1])],
+            "rules": [{"tag": t, "name": tname(t) if not t.startswith("pair:") else t[5:], "v": v, "by": "aap" if S["userRules"].get(t) else "agent", **{k: S["tags"].get(t, {}).get(k, 0) for k in ("n", "w", "R")}} for t, v in all_rules().items()],
+            "tags": [{"tag": t, "name": tname(t), "n": s["n"], "w": s["w"], "avg": round(s["R"] / s["n"], 2), "se": round(stat(s)[1], 2), "rule": rule_of(t)} for t, s in S["tags"].items() if s["n"]],
+            "sugg": suggestions(), "cfg": S["cfg"], "cfgLim": CFG_LIM, "live": live.public(), "fcStat": S["fcStat"],
+            "report": S["lastReport"], "hourly": S.get("lastHourly"),
+            "conn": {"ext": now() - CONN["ext"] if CONN["ext"] else None, "bars": now() - CONN["bars"] if CONN["bars"] else None, "shark": now() - market.SRC_OK["Shark"] if "Shark" in market.SRC_OK else None,
+                     "binance": now() - market.SRC_OK["Binance"] if "Binance" in market.SRC_OK else None, "contracts": len(market.CONTRACTS), "tg": bool(S["tg"].get("token"))},
+            "update": os.path.exists(os.path.join(DATA, "update_ready.txt")),
+        }
+
+def app_chart(pair, tf):
+    k, src = market.klines(pair, tf, 500, ttl=4)
+    b = S["bias"].get(pair) or {}
+    with LOCK: tr = [slim(t) for t in S["trades"] if t["pair"] == pair and t["status"] in ("OPEN", "PENDING", "CLOSED") and (t["taken"] or now() - t["t"] < 86400)][-60:]
+    return {"pair": pair, "tf": tf, "src": src, "step": market.TF[tf][1], "k": [x[:5] for x in k[-260:]], "fc": make_fc(pair, tf, k) if len(k) > 100 else None,
+            "pdh": (b.get("d") or {}).get("pdh"), "pdl": (b.get("d") or {}).get("pdl"), "trades": tr}
+
+def set_cfg(d):
+    for k, v in d.items():
+        if k not in CFG: continue
+        if isinstance(CFG[k], bool): S["cfg"][k] = bool(v)
+        else:
+            v = float(v); lo, hi = CFG_LIM[k]
+            if not lo <= v <= hi: raise ValueError(f"{k}: {lo} se {hi} ke beech rakho")
+            S["cfg"][k] = int(v) if isinstance(CFG[k], int) else v
+
+def app_post(path, d):
+    L = live.L()
+    if path == "paper/order": return slim(app_order(d))
+    if path == "paper/close": return app_close(d["id"])
+    if path == "paper/reset":
+        with LOCK:
+            if any(t["taken"] and t["status"] in ("OPEN", "PENDING") for t in S["trades"]): raise ValueError("Pehle chalte paper trade band karo")
+            amt = float(d.get("start") or 10000)
+            if not 100 <= amt <= 1e8: raise ValueError("Balance 100 se 10 crore ke beech rakho")
+            S["acct"].update(bal=amt, start=amt, since=now()); S["curve"] = [[now(), amt]]
+    elif path == "cfg": set_cfg(d)
+    elif path == "rule":
+        t, v = d["tag"], d["v"]
+        if v not in ("skip", "boost", "off", "auto"): raise ValueError("?")
+        S["userRules"].pop(t, None) if v == "auto" else S["userRules"].update({t: v})
+    elif path == "sugg":
+        x = next((s for s in suggestions() if s["id"] == d["id"]), None)
+        if not x: raise ValueError("Ye sujhav ab nahi hai")
+        if d.get("ok"):
+            if x.get("cfg"): set_cfg(x["cfg"])
+            if x.get("rule"): S["userRules"][x["rule"][0]] = x["rule"][1]
+            think("learn", "Sujhav lagaya", x["title"], "yes"); S["learnLog"] = (S["learnLog"] + [{"t": now(), "txt": "Aapne maana: " + x["title"]}])[-60:]
+        S["done"] = (S["done"] + [{"id": x["id"], "t": now()}])[-60:]
+    elif path == "ext": S["extCmd"] = {"id": int(now()), "cmd": "resume" if d.get("on") else "pause"}
+    elif path == "update": open(os.path.join(DATA, "update_now.txt"), "w").write("1")
+    elif path == "live/connect": return live.connect(d["key"], d["secret"])
+    elif path == "live/disconnect": live.disconnect()
+    elif path == "live/on":
+        if d.get("on") and not live.API["c"]: raise ValueError("Pehle Shark Exchange jodo")
+        L["on"] = bool(d.get("on")); live.CACHE["t"] = 0
+        think("live", "Asli trade mode", "Chalu. Har order se pehle aapse permission lunga." if L["on"] else "Band.", "info")
+    elif path == "live/cfg":
+        for k, v in d.items():
+            if k == "asset" and v in ("INR", "USDT"): L["asset"] = v; live.CACHE.update(wallet=None, t=0)
+            elif k in live.HARD:
+                lo, hi = live.HARD[k]
+                if not lo <= float(v) <= hi: raise ValueError(f"{k}: {lo} se {hi} ke beech rakho")
+                L[k] = float(v) if k in ("riskPct", "dayLossPct") else int(float(v))
+    elif path == "live/quote": return live.quote(d["pair"], d["side"], None, float(d["sl"]), float(d["tp"]) if d.get("tp") else None, d.get("riskPct"))
+    elif path == "live/manual": return live.manual(d["pair"], d["side"], float(d["sl"]), float(d["tp"]) if d.get("tp") else None, d.get("riskPct"))
+    elif path == "live/approve": live.approve(d["id"])
+    elif path == "live/reject": live.reject(d["id"])
+    elif path == "live/close": live.close(d["id"])
+    elif path == "live/stop": live.panic()
+    else: raise ValueError("?")
+    save(); return {}
+
 # ---------------------------------------------------------------- http
+OWN = {f"127.0.0.1:{PORT}", f"localhost:{PORT}"}
+UIDIR = os.path.join(HERE, "ui")
+
 class H(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
     def log_message(self, *a):
         pass
 
     def _send(self, obj, code=200):
-        b = json.dumps(obj, ensure_ascii=False).encode("utf-8")
+        self._raw(json.dumps(obj, ensure_ascii=False).encode("utf-8"), "application/json; charset=utf-8", code)
+
+    def _raw(self, b, ctype, code=200, cache="no-store"):
         self.send_response(code)
-        self.send_header("Content-Type", "application/json; charset=utf-8")
-        self.send_header("Access-Control-Allow-Origin", "*")
-        self.end_headers()
-        self.wfile.write(b)
+        self.send_header("Content-Type", ctype); self.send_header("Content-Length", str(len(b)))
+        self.send_header("Cache-Control", cache); self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("X-Frame-Options", "DENY"); self.send_header("Referrer-Policy", "no-referrer")
+        self.send_header("Content-Security-Policy", "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'")
+        o = self.headers.get("Origin") or ""
+        if o.startswith("chrome-extension://"): self.send_header("Access-Control-Allow-Origin", o)
+        self.end_headers(); self.wfile.write(b)
+
+    def _who(self):
+        """Koi aur website is program se baat na kar sake: sirf app ki apni window aur Chrome extension."""
+        if (self.headers.get("Host") or "") not in OWN: return None
+        o = self.headers.get("Origin")
+        if o and not o.startswith("chrome-extension://") and o.split("://")[-1] not in OWN: return None
+        if self.headers.get("Sec-Fetch-Site") == "cross-site" and not (o or "").startswith("chrome-extension://"): return None
+        return "app" if secrets.compare_digest(self.headers.get("X-ST-Token") or "", TOKEN) else "ext"
 
     def do_GET(self):
-        u = urllib.parse.urlparse(self.path)
-        q = urllib.parse.parse_qs(u.query)
-        if u.path == "/state":
-            return self._send(summary())
-        if u.path == "/text":
-            return self._send({"text": text_cmd((q.get("cmd") or [""])[0])})
-        if u.path == "/ping":
-            return self._send({"ok": True, "version": VERSION})
-        self._send({"error": "?"}, 404)
+        u = urllib.parse.urlparse(self.path); q = {k: v[0] for k, v in urllib.parse.parse_qs(u.query).items()}
+        who = self._who()
+        if not who and not (u.path == "/app" and (self.headers.get("Host") or "") in OWN): return self._send({"error": "mana hai"}, 403)
+        try:
+            if u.path == "/app":
+                return self._raw(open(os.path.join(UIDIR, "index.html"), encoding="utf-8").read().replace("%%TOKEN%%", TOKEN).replace("%%V%%", VERSION).encode(), "text/html; charset=utf-8")
+            if u.path.startswith("/ui/"):
+                f = os.path.realpath(os.path.join(UIDIR, u.path[4:]))
+                if not f.startswith(os.path.realpath(UIDIR) + os.sep) or not os.path.isfile(f): return self._send({"error": "?"}, 404)
+                return self._raw(open(f, "rb").read(), {"js": "text/javascript; charset=utf-8", "css": "text/css; charset=utf-8", "woff2": "font/woff2", "json": "application/manifest+json"}.get(f.rsplit(".", 1)[-1]) or mimetypes.guess_type(f)[0] or "application/octet-stream", cache="max-age=60")
+            if u.path == "/ping": return self._send({"ok": True, "version": VERSION, "ui": True})
+            if u.path == "/state": return self._send(summary())
+            if u.path == "/text": return self._send({"text": text_cmd(q.get("cmd", ""))})
+            if u.path.startswith("/api/"):
+                if who != "app": return self._send({"error": "App ki window se kholo"}, 403)
+                if u.path == "/api/state": return self._send(app_state())
+                if u.path == "/api/chart": return self._send(app_chart(q["pair"], q["tf"] if q.get("tf") in market.TF else "5"))
+                if u.path == "/api/trades":
+                    with LOCK: return self._send({"trades": [slim(t) for t in S["trades"] if t["status"] != "GAP"][-400:][::-1]})
+            self._send({"error": "?"}, 404)
+        except (BrokenPipeError, ConnectionError): pass
+        except Exception as e:
+            log("GET error: " + traceback.format_exc()); self._send({"error": str(e)}, 500)
 
     def do_POST(self):
+        n = int(self.headers.get("Content-Length") or 0)
+        raw = self.rfile.read(min(n, 5_000_000)); who = self._who()
+        if not who: return self._send({"error": "mana hai"}, 403)
         try:
-            n = int(self.headers.get("Content-Length") or 0)
-            ev = json.loads(self.rfile.read(n) or b"{}")
-            typ = ev.get("type")
+            ev = json.loads(raw or b"{}")
+            if self.path.startswith("/api/"):
+                if who != "app": return self._send({"error": "App ki window se kholo"}, 403)
+                return self._send({"ok": True, "r": app_post(self.path[5:], ev)})
+            typ = ev.get("type"); CONN["ext"] = now()
             if typ == "hello":
                 if ev.get("token") and ev.get("chatId"):
                     S["tg"] = {"token": ev["token"], "chatId": str(ev["chatId"])}
                     if S.get("ver") != VERSION:
                         old = S.get("ver"); S["ver"] = VERSION; save()
-                        tg(f"🧠 Trader brain {'update ho gaya ' + str(old) + ' → ' if old else 'chalu: '}v{VERSION}. Paper balance ${S['acct']['bal']}. Commands: /paper /trader /plan /treport")
+                        o = S.get("oldAcct")
+                        tg(f"🧠 Trader {'update ho gaya ' + str(old) + ' → ' if old else 'chalu: '}v{VERSION}. Desktop par 'Signal Trader' icon se naya app kholo."
+                           + (f"\n\n⚠️ Purana paper balance ${o['bal']} sahi nahi tha: usme fees nahi kat-ti thi aur entry asli se behtar maani jati thi. Naya sahi hisaab ${S['acct']['start']} se shuru." if o and not S["sent"].get("v2") else ""))
+                        S["sent"]["v2"] = 1; save()
             elif typ == "ghtoken":
                 tok = (ev.get("token") or "").strip()
                 open(os.path.join(DATA, "github_token.txt"), "w", encoding="utf-8").write(tok)
-                txt = hourly_report()
-                ok = push_github("reports/latest.md", txt)
+                ok = push_github("reports/latest.md", hourly_report())
                 tg("✅ GitHub token save ho gaya. Ab har ghante report Claude chat me bhi jayegi." if ok
                    else "⚠️ Token save hua, lekin GitHub par report nahi gayi. Token me 'Contents: Read and write' permission aur repo signal-trader-agent select hai, check karo.")
             elif typ == "bars":
-                on_bars(ev["pair"], ev.get("bars") or [])
-            elif typ == "signal":
-                on_signal(ev)
-            elif typ == "bias":
-                with LOCK:
-                    S["bias"].update(ev.get("data") or {})
-                save()
+                CONN["bars"] = now(); bs = ev.get("bars") or []
+                if len(bs) > 2 and bs[-1][0] - bs[-2][0] == 300: market.add_ext(ev["pair"], bs)
+                on_bars(ev["pair"], bs)
+            elif typ == "signal": on_signal(ev)
+            elif typ == "bias": put_bias(ev.get("data") or {})
             self._send({"ok": True})
+        except (shark.SharkError, ValueError, KeyError) as e: self._send({"ok": False, "error": str(e) if not isinstance(e, KeyError) else f"{e} chahiye"}, 400)
+        except (BrokenPipeError, ConnectionError): pass
         except Exception as e:
-            log("POST error: " + traceback.format_exc())
-            self._send({"ok": False, "error": str(e)}, 500)
+            log("POST error: " + traceback.format_exc()); self._send({"ok": False, "error": str(e)}, 500)
 
 def main():
-    log(f"Signal Trader brain v{VERSION} chalu (port {PORT})")
-    threading.Thread(target=scheduler, daemon=True).start()
+    log(f"Signal Trader v{VERSION} chalu (port {PORT})")
+    if not S["curve"]: S["curve"] = [[now(), S["acct"]["bal"]]]
+    live.init(sys.modules[__name__])
+    for f in (scheduler, feed): threading.Thread(target=f, daemon=True).start()
     ThreadingHTTPServer(("127.0.0.1", PORT), H).serve_forever()
 
 if __name__ == "__main__":

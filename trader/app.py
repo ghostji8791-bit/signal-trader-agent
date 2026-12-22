@@ -1,0 +1,33 @@
+# -*- coding: utf-8 -*-
+"""Desktop icon isi ko chalata hai: agent chalu na ho to chalu karo, phir app ki apni window kholo."""
+import os, sys, time, json, subprocess, urllib.request
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+BASE = os.path.dirname(os.path.dirname(HERE)) if os.path.basename(os.path.dirname(HERE)).lower() == "app" else os.environ.get("ST_BASE") or os.path.join(os.path.expanduser("~"), "Documents", "SignalTrader")
+URL = "http://127.0.0.1:8765"
+
+def alive():
+    try: return json.loads(urllib.request.urlopen(URL + "/ping", timeout=2).read()).get("ui")
+    except Exception: return False
+
+def browser():
+    pf = [os.environ.get(k, "") for k in ("ProgramFiles(x86)", "ProgramFiles", "LOCALAPPDATA")]
+    for rel in (r"Microsoft\Edge\Application\msedge.exe", r"Google\Chrome\Application\chrome.exe"):
+        for p in pf:
+            f = os.path.join(p, rel)
+            if p and os.path.exists(f): return f
+
+def main():
+    if not alive():
+        subprocess.Popen([sys.executable, os.path.join(HERE, "run.py")], cwd=BASE)
+        for _ in range(40):
+            time.sleep(.5)
+            if alive(): break
+    b = browser()
+    if b:      # alag profile: aapke Chrome/Edge tab, history aur extension se bilkul alag window
+        subprocess.Popen([b, f"--app={URL}/app", "--user-data-dir=" + os.path.join(BASE, "data", "window"), "--window-size=1440,900", "--no-first-run", "--no-default-browser-check", "--disable-extensions"])
+    else:
+        import webbrowser; webbrowser.open(URL + "/app")
+
+if __name__ == "__main__":
+    main()

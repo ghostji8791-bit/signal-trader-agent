@@ -134,59 +134,111 @@
   });
 })();
 
-// ================= BIAS BOX (v5.0) =================
-// Chart par ek chhota box: har pair ka 1D/4H/1H/15m trend, aur shaam ko "aaj kya seekha".
+// ================= BIAS PANEL (v5.2) =================
+// Aapke chart par: har pair ka 1D/4H/1H/15m trend ek table me, paper trader, shaam ki report.
+// Pair par click = aapka chart us pair par chala jayega. Box kheench sakte ho, chhota kar sakte ho; jagah yaad rehti hai.
 (function () {
-  if (window.__signalAgentBias) return;
-  window.__signalAgentBias = true;
-  const old = document.getElementById("sa-bias"); if (old) old.remove();
+  if (window.__signalAgentBias2) return;
+  window.__signalAgentBias2 = true;
+  for (const id of ["sa-bias", "sa-bias2"]) { const o = document.getElementById(id); if (o) o.remove(); }
   const box = document.createElement("div");
-  box.id = "sa-bias";
-  box.innerHTML = `<div id="sa-bh"><b>📊 Bias (1D·4H·1H·15m)</b><span><button id="sa-bl">Seekh</button><button id="sa-bm">–</button></span></div>
-    <div id="sa-bb"></div><div id="sa-br"></div><pre id="sa-bs"></pre>`;
+  box.id = "sa-bias2";
+  box.innerHTML = `
+    <div id="sb-h"><span id="sb-title">📊 Bias</span><span id="sb-sum"></span>
+      <span class="sb-btns"><button id="sb-min" title="Chhota / bada">–</button></span></div>
+    <div id="sb-tabs"><button data-t="bias" class="on">Trend</button><button data-t="paper">Paper</button><button data-t="rep">Report</button>
+      <label title="Sirf BUY/SELL wale pair dikhao"><input type="checkbox" id="sb-only"> sirf trade</label></div>
+    <div id="sb-body"></div>`;
   const css = document.createElement("style");
-  css.textContent = `#sa-bias{position:fixed;right:60px;top:80px;z-index:2147483646;width:330px;max-height:70vh;overflow:auto;
-    background:rgba(20,22,30,.92);color:#eee;font:12px/1.35 Segoe UI,Arial,sans-serif;border-radius:10px;box-shadow:0 2px 10px rgba(0,0,0,.4)}
-    #sa-bh{display:flex;justify-content:space-between;align-items:center;padding:6px 8px;background:#2a2e39;border-radius:10px 10px 0 0;cursor:move}
-    #sa-bh button{background:#555;color:#fff;border:0;border-radius:6px;padding:1px 7px;margin-left:4px;font-size:11px;cursor:pointer}
-    #sa-bb,#sa-br{padding:4px 8px}#sa-br{border-top:1px solid #444}#sa-bias.min #sa-bb,#sa-bias.min #sa-bs,#sa-bias.min #sa-br{display:none}
-    .sa-r{border-bottom:1px solid #333;padding:4px 0}.sa-b{color:#26c281;font-weight:bold}.sa-s{color:#ef5350;font-weight:bold}.sa-m{color:#ffb300;font-weight:bold}
-    .sa-n{color:#9ab;font-size:11px}#sa-bs{display:none;white-space:pre-wrap;margin:0;padding:6px 8px;border-top:1px solid #444;font:11px/1.35 Segoe UI,Arial}
-    #sa-bias.seekh #sa-bs{display:block}`;
+  css.textContent = `
+  #sa-bias2{position:fixed;right:60px;top:80px;z-index:2147483646;width:360px;background:rgba(19,23,34,.94);color:#d1d4dc;
+    font:12px/1.35 -apple-system,Segoe UI,Arial,sans-serif;border:1px solid #2a2e39;border-radius:8px;box-shadow:0 4px 14px rgba(0,0,0,.45)}
+  #sb-h{display:flex;align-items:center;gap:8px;padding:6px 8px;cursor:move;border-bottom:1px solid #2a2e39}
+  #sb-title{font-weight:600;color:#fff}#sb-sum{flex:1;font-size:11px;color:#9aa}
+  #sb-h button,#sb-tabs button{background:#2a2e39;color:#d1d4dc;border:0;border-radius:4px;padding:2px 8px;font-size:11px;cursor:pointer}
+  #sb-tabs{display:flex;gap:4px;align-items:center;padding:5px 8px}#sb-tabs button.on{background:#2962ff;color:#fff}
+  #sb-tabs label{margin-left:auto;font-size:11px;color:#9aa;cursor:pointer}
+  #sb-body{max-height:56vh;overflow:auto;padding:0 6px 6px}
+  #sa-bias2.min #sb-tabs,#sa-bias2.min #sb-body{display:none}#sa-bias2.min{width:auto}
+  #sa-bias2 table{width:100%;border-collapse:collapse;font:inherit;color:inherit}
+  #sa-bias2 td b{color:#fff}
+  #sa-bias2 th{font-weight:500;color:#787b86;font-size:10px;text-align:center;padding:3px 2px;position:sticky;top:0;background:#131722}
+  #sa-bias2 th:first-child,#sa-bias2 td:first-child{text-align:left}
+  #sa-bias2 td{padding:4px 2px;text-align:center;border-top:1px solid #1f2330}
+  #sa-bias2 tr.row{cursor:pointer}#sa-bias2 tr.row:hover td{background:#1e222d}
+  #sa-bias2 tr.cur td{background:#1a2742}
+  .up{color:#26a69a}.dn{color:#ef5350}.fl{color:#787b86}
+  .chip{display:inline-block;padding:1px 6px;border-radius:10px;font-size:10.5px;font-weight:600}
+  .c-b{background:rgba(38,166,154,.2);color:#26a69a}.c-s{background:rgba(239,83,80,.2);color:#ef5350}.c-m{background:rgba(255,179,0,.15);color:#ffb300}
+  .note td{font-size:10.5px;color:#9aa;text-align:left!important;padding:0 2px 4px;border-top:0}
+  .sb-k{display:flex;justify-content:space-between;padding:3px 2px;border-top:1px solid #1f2330}
+  #sa-bias2 pre{white-space:pre-wrap;margin:6px 2px;font:11px/1.4 -apple-system,Segoe UI,Arial}
+  .sb-old{color:#787b86;font-size:10px}`;
   document.documentElement.appendChild(css);
   document.documentElement.appendChild(box);
   const q = (s) => box.querySelector(s);
-  const ar = (x) => (x > 0 ? "⬆" : x < 0 ? "⬇" : "↔");
-  const esc = (s) => String(s).replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" }[c]));
-  let autoOpened = false;
-  async function render() {
-    const { bias = {}, eveningBox, brain } = await chrome.storage.local.get(["bias", "eveningBox", "brain"]);
-    if (brain && brain.ok) {
-      const op = (brain.open || []).map((t) => `${esc(t.pair)} ${t.side} ${t.status === "OPEN" ? "chal raha" : "entry ka intezar"}${t.be ? " (cost-to-cost)" : ""}`).join("<br>");
-      q("#sa-br").innerHTML = `<b>🧠 Paper trader</b> · $${brain.bal} · aaj ${brain.todayN} trade, ${brain.todayW} win, ${brain.todayR >= 0 ? "+" : ""}${brain.todayR}R
-        ${op ? `<div class="sa-n">${op}</div>` : ""}${(brain.learn || []).length ? `<div class="sa-n">📚 ${esc(brain.learn[brain.learn.length - 1])}</div>` : ""}`;
-    } else q("#sa-br").innerHTML = `<div class="sa-n">🧠 Python trader brain band hai</div>`;
-    const rows = Object.values(bias);
-    q("#sa-bb").innerHTML = rows.length ? rows.map((r) => {
-      const cl = /^BUY/.test(r.final) ? "sa-b" : /^SELL/.test(r.final) ? "sa-s" : "sa-m";
-      const age = Math.round((Date.now() - r.t) / 60000);
-      return `<div class="sa-r"><b>${esc(r.pair)}</b> → <span class="${cl}">${esc(r.final)}</span>
-        <div class="sa-n">1D: ${esc(r.d.txt)} · 4H ${ar(r.h4.dir)} · 1H ${ar(r.h1.dir)} · 15m ${ar(r.m15.dir)} · ${age}m pehle</div>
-        ${r.note ? `<div class="sa-n">👉 ${esc(r.note)}</div>` : ""}</div>`;
-    }).join("") : `<div class="sa-n">Bias ban raha hai... (pehli baar 10-15 minute)</div>`;
-    const today = new Date().toDateString();
-    if (eveningBox && new Date(eveningBox.t).toDateString() === today) {
-      q("#sa-bs").textContent = "🧠 AAJ KI REPORT\n\n" + eveningBox.text + (brain && brain.lastReport && new Date(brain.lastReport.t * 1000).toDateString() === today ? "\n\n" + brain.lastReport.text : "");
-      if (!autoOpened) { autoOpened = true; box.classList.add("seekh"); box.classList.remove("min"); }
-    } else q("#sa-bs").textContent = "Shaam ki report abhi nahi bani. Report ke time ye yahan khud aa jayegi.";
+  const esc = (s) => String(s ?? "").replace(/[&<>]/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" }[ch]));
+  const ar = (x) => (x > 0 ? '<span class="up">▲</span>' : x < 0 ? '<span class="dn">▼</span>' : '<span class="fl">●</span>');
+  const d1 = (d) => (d.dir >= 1 ? '<span class="up" title="' + esc(d.txt) + '">PDH↑</span>' : d.dir <= -1 ? '<span class="dn" title="' + esc(d.txt) + '">PDL↓</span>'
+    : d.dir > 0 ? '<span class="up" title="' + esc(d.txt) + '">fake↓</span>' : d.dir < 0 ? '<span class="dn" title="' + esc(d.txt) + '">fake↑</span>' : '<span class="fl" title="' + esc(d.txt) + '">range</span>');
+  const chip = (f) => `<span class="chip ${/^BUY/.test(f) ? "c-b" : /^SELL/.test(f) ? "c-s" : "c-m"}">${esc(f.replace(" - ruko", "").replace("(halka)", "·"))}</span>`;
+  let ui = { tab: "bias", only: false, min: false, x: null, y: null };
+  const cur = () => (document.title.split(" ")[0] || "").toUpperCase();
+
+  function saveUi() { chrome.storage.local.set({ biasUi: ui }); }
+  function applyUi() {
+    box.classList.toggle("min", !!ui.min); q("#sb-min").textContent = ui.min ? "+" : "–";
+    q("#sb-only").checked = !!ui.only;
+    box.querySelectorAll("#sb-tabs button").forEach((b) => b.classList.toggle("on", b.dataset.t === ui.tab));
+    if (ui.x != null) { box.style.left = Math.min(ui.x, innerWidth - 120) + "px"; box.style.top = Math.min(Math.max(ui.y, 0), innerHeight - 40) + "px"; box.style.right = "auto"; }
   }
-  q("#sa-bm").onclick = () => { box.classList.toggle("min"); q("#sa-bm").textContent = box.classList.contains("min") ? "+" : "–"; };
-  q("#sa-bl").onclick = () => box.classList.toggle("seekh");
-  // box ko kheench kar kahin bhi rakh sakte ho
+
+  async function render() {
+    const { bias = {}, brain, eveningBox } = await chrome.storage.local.get(["bias", "brain", "eveningBox"]);
+    const rows = Object.values(bias);
+    const nb = rows.filter((r) => /^BUY/.test(r.final)).length, ns = rows.filter((r) => /^SELL/.test(r.final)).length;
+    q("#sb-sum").innerHTML = rows.length ? `<span class="up">${nb} BUY</span> · <span class="dn">${ns} SELL</span> · ${rows.length - nb - ns} ruko` : "";
+    const B = q("#sb-body");
+    if (ui.tab === "bias") {
+      if (!rows.length) { B.innerHTML = `<div class="sb-old" style="padding:8px">Bias ban raha hai... pehli baar 10-15 minute.</div>`; return; }
+      const rank = (r) => (/^(BUY|SELL)$/.test(r.final) ? 0 : /^(BUY|SELL)/.test(r.final) ? 1 : 2);
+      const list = rows.filter((r) => !ui.only || rank(r) < 2).sort((a, b) => rank(a) - rank(b) || Math.abs(b.score) - Math.abs(a.score));
+      const c = cur();
+      B.innerHTML = `<table><tr><th>Pair</th><th>1D</th><th>4H</th><th>1H</th><th>15m</th><th>Faisla</th></tr>` +
+        list.map((r) => {
+          const old = Date.now() - r.t > 30 * 60000;
+          return `<tr class="row${c && r.pair.toUpperCase() === c ? " cur" : ""}" data-p="${esc(r.pair)}" title="Click: chart par ${esc(r.pair)} kholo">
+            <td><b>${esc(r.pair)}</b>${old ? ' <span class="sb-old">(purana)</span>' : ""}</td><td>${d1(r.d)}</td><td>${ar(r.h4.dir)}</td><td>${ar(r.h1.dir)}</td><td>${ar(r.m15.dir)}</td><td>${chip(r.final)}</td></tr>` +
+            (r.note ? `<tr class="note"><td colspan="6">👉 ${esc(r.note)}</td></tr>` : "");
+        }).join("") + `</table><div class="sb-old" style="padding:4px 2px">PDH↑ kal ka high toota · PDL↓ kal ka low toota · ▲ upar ▼ neeche ● range. Pair par click karo.</div>`;
+      B.querySelectorAll("tr.row").forEach((tr) => (tr.onclick = () => chrome.runtime.sendMessage({ type: "gotoPair", pair: tr.dataset.p })));
+    } else if (ui.tab === "paper") {
+      if (!brain || !brain.ok) { B.innerHTML = `<div class="sb-old" style="padding:8px">🧠 Python trader brain band hai. PC restart karo ya installer dobara chalao.</div>`; return; }
+      const pnlCls = brain.todayR >= 0 ? "up" : "dn";
+      B.innerHTML = `<div class="sb-k"><span>Balance</span><b>$${brain.bal}</b></div>
+        <div class="sb-k"><span>Shuru</span><span>$${brain.start} (${brain.bal >= brain.start ? "+" : ""}${(brain.bal - brain.start).toFixed(0)}$)</span></div>
+        <div class="sb-k"><span>Aaj</span><span>${brain.todayN} trade · ${brain.todayW} win · <b class="${pnlCls}">${brain.todayR >= 0 ? "+" : ""}${brain.todayR}R</b></span></div>
+        <div style="margin-top:6px;color:#fff">Chalte trade</div>` +
+        ((brain.open || []).map((t) => `<div class="sb-k"><span><b class="${t.side === "BUY" ? "up" : "dn"}">${t.side}</b> ${esc(t.pair)} ${t.status === "OPEN" ? "chal raha" : "entry ka intezar"}${t.be ? " · cost-to-cost" : ""}</span><span>E ${t.entry} · SL ${t.sl} · TP ${t.tp}</span></div>`).join("") || `<div class="sb-old">Koi nahi</div>`) +
+        `<div style="margin-top:6px;color:#fff">📚 Taaza seekh</div>` + ((brain.learn || []).slice().reverse().map((x) => `<div class="sb-k"><span>${esc(x)}</span></div>`).join("") || `<div class="sb-old">Abhi kuch nahi</div>`) +
+        `<div style="margin-top:6px;color:#fff">Rules</div>` + (Object.entries(brain.rules || {}).map(([k, v]) => `<div class="sb-k"><span>${esc(k)}</span><span class="${v === "skip" ? "dn" : "up"}">${v === "skip" ? "mat lo" : "size badhao"}</span></div>`).join("") || "");
+    } else {
+      const today = new Date().toDateString();
+      let t = "";
+      if (eveningBox && new Date(eveningBox.t).toDateString() === today) t += eveningBox.text;
+      if (brain && brain.lastReport && new Date(brain.lastReport.t * 1000).toDateString() === today) t += (t ? "\n\n" : "") + brain.lastReport.text;
+      B.innerHTML = t ? `<pre>${esc(t)}</pre>` : `<div class="sb-old" style="padding:8px">Aaj ki report raat 9 baje yahan aayegi. Telegram par /treport likh kar abhi bhi dekh sakte ho.</div>`;
+    }
+  }
+  q("#sb-min").onclick = () => { ui.min = !ui.min; applyUi(); saveUi(); };
+  box.querySelectorAll("#sb-tabs button").forEach((b) => (b.onclick = () => { ui.tab = b.dataset.t; applyUi(); saveUi(); render(); }));
+  q("#sb-only").onchange = (e) => { ui.only = e.target.checked; saveUi(); render(); };
   let drag = null;
-  q("#sa-bh").addEventListener("mousedown", (e) => { if (e.target.tagName === "BUTTON") return; const r = box.getBoundingClientRect(); drag = [e.clientX - r.left, e.clientY - r.top]; });
-  window.addEventListener("mousemove", (e) => { if (!drag) return; box.style.left = e.clientX - drag[0] + "px"; box.style.top = e.clientY - drag[1] + "px"; box.style.right = "auto"; });
-  window.addEventListener("mouseup", () => { drag = null; });
+  q("#sb-h").addEventListener("mousedown", (e) => { if (e.target.tagName === "BUTTON") return; const r = box.getBoundingClientRect(); drag = [e.clientX - r.left, e.clientY - r.top]; e.preventDefault(); });
+  window.addEventListener("mousemove", (e) => { if (!drag) return; ui.x = e.clientX - drag[0]; ui.y = e.clientY - drag[1]; applyUi(); });
+  window.addEventListener("mouseup", () => { if (drag) { drag = null; saveUi(); } });
   chrome.storage.onChanged.addListener((ch) => { if (ch.bias || ch.eveningBox || ch.brain) render(); });
-  render();
+  let lastCur = cur();
+  new MutationObserver(() => { const c2 = cur(); if (c2 !== lastCur) { lastCur = c2; render(); } }).observe(document.querySelector("title") || document.head, { childList: true, subtree: true, characterData: true });
+  chrome.storage.local.get("biasUi").then(({ biasUi }) => { if (biasUi) ui = { ...ui, ...biasUi }; applyUi(); render(); });
 })();

@@ -1351,6 +1351,15 @@ chrome.runtime.onStartup.addListener(async () => {
 chrome.alarms.onAlarm.addListener((a) => { if (a.name === "tick") tick(false); });
 
 chrome.runtime.onMessage.addListener((msg, _s, reply) => {
+  if (msg.type === "gotoPair" && _s.tab) {   // bias box me pair par click -> usi tab ka chart us pair par
+    (async () => {
+      const { lastWatchlist = [] } = await chrome.storage.local.get("lastWatchlist");
+      const c = await getCfg();
+      const full = [...lastWatchlist, ...(c.symbols || [])].find((s) => short(s) === msg.pair) || msg.pair;
+      try { await execMain(_s.tab.id, pgSetSymbol, [full]); } catch (e) { /* ignore */ }
+    })();
+    reply({ ok: true }); return;
+  }
   if (msg.type === "runNow") { if (running) forceNext = true; else tick(true); reply({ ok: true }); }
   if (msg.type === "setting") { applySettingCommand(msg.text || "").then((t) => reply({ ok: !!t, text: t || HELP_TEXT })); return true; }
   if (msg.type === "settings") { getCfg().then((c) => reply({ ok: true, text: settingsText(c) })); return true; }

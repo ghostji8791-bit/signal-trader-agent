@@ -45,6 +45,11 @@ def _is_ext(d):
     except Exception:
         return False
 
+def newer(a, b):
+    """a, b se naya hai? (GitHub kabhi thodi der purana version batata hai, us par wapas nahi jana)"""
+    v = lambda s: [int(x) if x.isdigit() else 0 for x in s.split(".")]
+    return v(a) > v(b)
+
 def ext_dirs():
     """Signal Agent extension kis folder se load hai - Chrome ki settings aur PC ke folders me dhoondo."""
     found = []
@@ -228,9 +233,9 @@ def main():
             last_check = time.time()
             try:
                 rv, lv = remote_version(), local_version()
-                if rv and rv != lv and live_busy() and not go:
+                if rv and newer(rv, lv) and live_busy() and not go:
                     open(flag("update_ready.txt"), "w").write(rv)
-                elif rv and rv != lv:
+                elif rv and newer(rv, lv):
                     log(f"Naya update mila {lv} -> {rv}")
                     install_from_github()
                     brain.terminate()

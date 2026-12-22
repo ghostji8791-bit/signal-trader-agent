@@ -91,3 +91,4 @@ pre{white-space:pre-wrap;font:16px/1.5 Sofia;margin:0}
 @media(max-width:1020px){body{overflow:auto}#app{height:auto}#top{height:auto;flex-wrap:wrap;padding:10px}#v-cockpit.on,.two{display:block}#cwrap{height:380px}#pairs{max-height:240px}#soch{max-height:420px}}
 .calm *,.calm *::before,.calm *::after{animation:none!important;transition:none!important}
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition-duration:.01ms!important}}
+@media(max-height:780px) and (min-width:1021px){#perm:not(:empty){max-height:78%}#perm:has(.cd)~#ticket{display:none}.sonarbox{height:176px}}

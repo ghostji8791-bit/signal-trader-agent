@@ -70,4 +70,4 @@ if os.name=="nt":
     raw=open(live.keyfile()).read(); ok("Windows tijori: key band hai aur khulti hai",'"dpapi"' in raw and B.live.vault.load(live.keyfile())["secret"]=="sekret")
     import run, app; ok("Edge ya Chrome mila: "+str(app.browser()),bool(app.browser()))
     run.BASE,run.DATA,run.APP=BB,os.path.join(BB,"data"),os.path.join(HERE,".."); ok("desktop icon",run.ensure_shortcut() and os.path.exists(os.path.join(os.environ["USERPROFILE"],"Desktop","Signal Trader.lnk"))); print(open(run.LOG,encoding="utf-8").read() if os.path.exists(run.LOG) else "")
-print("FAIL:",FAILS); os._exit(1 if FAILS else 0)
+print("FAIL:",FAILS,flush=True); os._exit(1 if FAILS else 0)

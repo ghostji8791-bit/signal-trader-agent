@@ -245,8 +245,14 @@ async function agentTab() {
     try {
       const t = await chrome.tabs.get(agentTabId);
       if (t && /tradingview\.com\/chart/.test(t.url || t.pendingUrl || "")) {
-        if (t.discarded) await chrome.tabs.reload(t.id);
-        return t;
+        const w = await chrome.windows.get(t.windowId, { populate: true });
+        // Aap is window ko dekh/use kar rahe ho (minimize nahi hai, ya isme doosre tab bhi hain)
+        // -> ye window aapki. Agent apne liye nayi chhupi window kholega.
+        if (w.state === "minimized" && w.tabs.length === 1) {
+          if (t.discarded) await chrome.tabs.reload(t.id);
+          return t;
+        }
+        await log("Agent wali window aap use kar rahe ho - wo aapke liye chhod di, agent nayi chhupi window khol raha hai.");
       }
     } catch (e) { /* tab band ho gaya */ }
   }

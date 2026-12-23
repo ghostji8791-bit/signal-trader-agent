@@ -78,12 +78,12 @@ def feed_at(i):
     cur=int(time.time())//300*300; w=[list(x) for x in base[i-480:i+2]]
     for j,x in enumerate(w): x[0]=cur-(len(w)-1-j)*300
     return cur,w
-keep=market.klines; B.S["cfg"].update(own=True,tf15=False,tf60=False); B.S["bias"].clear(); B.S["lastPrice"].clear(); B.S["lastPrice"]["XAUUSD"]=1
+keep=market.klines; B.S["cfg"].update(own=True,tf15=False,tf60=False); B.S["bias"].clear(); B.S["lastPrice"].clear(); B.S["lastPrice"]["XAUUSD"]=1; B.S["rules"]["kind:tri"]="skip"
 rn=B.now
 for name,g in (("box",bx),("triangle",tx)):
     B.SCAN.clear(); n0=len(B.S["trades"]); m0=len(msgs); cur,w=feed_at(g["i"]); market.klines=lambda *a,**k:(w,"Shark"); B.now=lambda:cur+10; B.own_scan(); new=B.S["trades"][n0:]
     ok(f"app ne khud {name} pakda", any(x["src"]=="auto5" and x["kind"]==name[:3] and (x["side"]=="BUY")==(g["d"]>0) for x in new))
-    if name=="triangle": ok("triangle skip, bina message", not new[-1]["taken"] and not any("RAAY" in m for m in msgs[m0:]))
+    if name=="triangle": ok("triangle skip, bina message", not new[-1]["taken"] and "triangle" in new[-1]["why"] and not any("RAAY" in m for m in msgs[m0:]))
     n1=len(B.S["trades"]); B.SCAN.clear(); B.own_scan(); ok("wahi signal dobara nahi", len(B.S["trades"])==n1)
 req("/ev",{"type":"signal","pair":"XAUUSD","side":"BUY","t":5,"entry":10,"sl":9,"tp":12},tok=False); ok("extension ka double signal nahi gina", len(B.S["trades"])==n1)
 # --- bias ki taraf khud trade

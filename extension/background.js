@@ -231,39 +231,64 @@ function buildReport(j, days = 1) {
 }
 
 // ------------------------------ Tab helpers ------------------------------
-async function findTvTab() {
+async function findTvTab(tickNow = false) {
   const c = await getCfg();
-  if (c.ownWindow !== false) return agentTab();
+  if (c.ownWindow !== false) { const t = await agentTab(); return t && t.wait && !tickNow ? null : t; }
   const tabs = await chrome.tabs.query({ url: "*://*.tradingview.com/chart/*" });
   if (!tabs.length) return null;
   return tabs.find((t) => t.url.includes("wOr8neSG")) || tabs.find((t) => t.active) || tabs[0];
 }
 // Agent ki apni background window (minimize). Aapka TradingView tab sirf aapke liye.
 async function agentTab() {
-  const { agentTabId } = await chrome.storage.local.get("agentTabId");
-  if (agentTabId) {
+  const st = await chrome.storage.local.get(["agentTabId", "agentWinAt", "agentBusy"]);
+  let t = null, w = null;
+  if (st.agentTabId) {
     try {
-      const t = await chrome.tabs.get(agentTabId);
-      if (t && /tradingview\.com\/chart/.test(t.url || t.pendingUrl || "")) {
-        const w = await chrome.windows.get(t.windowId, { populate: true });
-        const { userWins = [] } = await chrome.storage.local.get("userWins");
-        // Aapne is window ko kabhi chhua (focus kiya) ya isme doosre tab khole -> ye hamesha ke liye aapki.
-        const mine = userWins.includes(w.id) || w.focused || w.tabs.length > 1;
-        if (!mine) {
-          if (t.discarded) await chrome.tabs.reload(t.id);
-          return t;
-        }
-        if (!userWins.includes(w.id)) await chrome.storage.local.set({ userWins: [...userWins, w.id].slice(-50) });
-        await log("Agent wali window aap use kar rahe ho - wo aapke liye chhod di, agent nayi chhupi window khol raha hai.");
-      }
-    } catch (e) { /* tab band ho gaya */ }
+      t = await chrome.tabs.get(st.agentTabId);
+      w = await chrome.windows.get(t.windowId, { populate: true });
+      if (!/tradingview\.com\/chart/.test(t.url || t.pendingUrl || "") || w.tabs.length > 1) t = null;   // aapne isme aur tab khole: ye window aapki
+    } catch (e) { t = null; }
   }
-  const w = await chrome.windows.create({ url: CHART_URL, focused: false, state: "minimized" });
-  const t = w.tabs[0];
-  try { await chrome.tabs.update(t.id, { autoDiscardable: false, muted: true }); } catch (e) { /* ignore */ }
+  if (t) {
+    // Aap abhi isi window ko dekh rahe ho: agent ruk kar intezar karta hai, nayi window NAHI kholta.
+    if (w.focused && w.state !== "minimized" && Date.now() - (st.agentWinAt || 0) > 20000) {
+      const busy = (st.agentBusy || 0) + 1;
+      await chrome.storage.local.set({ agentBusy: busy });
+      if (busy < 15) return { wait: "agent wali window khuli hai, use minimize karo to check shuru hoga" };
+      t = null;                                             // 15 minute se use kar rahe ho: ye window ab aapki
+    } else {
+      if (st.agentBusy) await chrome.storage.local.set({ agentBusy: 0 });
+      if (w.state !== "minimized") { try { await chrome.windows.update(w.id, { state: "minimized" }); } catch (e) { /* ignore */ } }
+      if (t.discarded) await chrome.tabs.reload(t.id);
+      return t;
+    }
+  }
+  // Pakki rok: 30 minute me ek se zyada nayi window kabhi nahi
+  if (Date.now() - (st.agentWinAt || 0) < 30 * 60000) return { wait: "agent window band ho gayi, thodi der me ek nayi khulegi" };
+  await chrome.storage.local.set({ agentWinAt: Date.now(), agentBusy: 0 });
+  w = await chrome.windows.create({ url: CHART_URL, focused: false, state: "minimized" });
+  t = w.tabs[0];
   await chrome.storage.local.set({ agentTabId: t.id });
-  await log("Agent ki apni background window khuli (minimize). Aapka chart tab ab free hai.");
+  try { await chrome.tabs.update(t.id, { autoDiscardable: false, muted: true }); } catch (e) { /* ignore */ }
+  try { await chrome.windows.update(w.id, { state: "minimized" }); } catch (e) { /* ignore */ }
+  await log("Agent ki apni background window khuli (minimize). Aapka chart tab free hai.");
   return { ...t, justOpened: true };
+}
+// Purani galti se khuli extra agent windows band karo. Sirf wahi jo is extension ne kholi aur mute ki thi,
+// jisme ek hi TradingView tab hai. Aapka tab (jahan se command aayi), group wale tab aur saamne wali window kabhi nahi.
+async function closeStrayWindows(keepTab) {
+  const { agentTabId } = await chrome.storage.local.get("agentTabId");
+  let n = 0, left = 0;
+  for (const w of await chrome.windows.getAll({ populate: true })) {
+    if (w.type !== "normal" || w.tabs.length !== 1 || w.focused) continue;
+    const t = w.tabs[0];
+    if (!/tradingview\.com\/chart\/wOr8neSG/.test(t.url || t.pendingUrl || "") || t.id === agentTabId) continue;
+    const ours = t.mutedInfo && t.mutedInfo.muted && t.mutedInfo.extensionId === chrome.runtime.id;
+    if (!ours || t.pinned || t.id === keepTab.id || w.id === keepTab.windowId || (t.groupId !== undefined && t.groupId !== -1)) { left++; continue; }
+    try { await chrome.windows.remove(w.id); n++; } catch (e) { left++; }
+  }
+  await log(`Extra agent windows band ki: ${n}`);
+  return { n, left };
 }
 
 async function pageInfo(tabId) {
@@ -1312,9 +1337,10 @@ async function tick(force = false) {
     await dailyReport(c);
     keepAwake(c.enabled);
     if (!c.enabled && !force) { await setStatus("ruka hua hai"); return; }
-    const tab = await findTvTab();
+    const tab = await findTvTab(true);
     if (!tab) { await log("TradingView chart wala tab khula nahi mila."); await setStatus("chart tab band hai"); return; }
 
+    if (tab.wait) { await setStatus(tab.wait); return; }
     if (tab.justOpened) { await setStatus("agent window load ho rahi hai"); return; }
     if (await execMain(tab.id, pgHasApi)) {
       await dataRound(tab, c);          // naya tareeka: har minute, har haal me
@@ -1355,14 +1381,8 @@ chrome.runtime.onInstalled.addListener(async (details) => {
     await chrome.storage.local.remove("updatedFrom");
   }
 });
-// Aap jis window par click/focus karte ho, wo aapki - agent use kabhi use nahi karega
-chrome.windows.onFocusChanged.addListener(async (wid) => {
-  if (wid === chrome.windows.WINDOW_ID_NONE) return;
-  const { userWins = [] } = await chrome.storage.local.get("userWins");
-  if (!userWins.includes(wid)) await chrome.storage.local.set({ userWins: [...userWins, wid].slice(-50) });
-});
 chrome.runtime.onStartup.addListener(async () => {
-  await chrome.storage.local.remove("userWins");   // restart ke baad window number naye hote hain
+  await chrome.storage.local.remove(["userWins", "agentTabId", "agentWinAt", "agentBusy"]);   // restart ke baad tab number naye hote hain
   ensureAlarm();
   const c = await getCfg();
   if (c.autoStart !== false && !c.enabled) await setCfg({ enabled: true });
@@ -1381,6 +1401,7 @@ chrome.runtime.onMessage.addListener((msg, _s, reply) => {
     })();
     reply({ ok: true }); return;
   }
+  if (msg.type === "cleanup" && _s.tab) { closeStrayWindows(_s.tab).then((r) => reply({ ok: true, text: `Extra window band: ${r.n}, chhodi: ${r.left}` })); return true; }
   if (msg.type === "runNow") { if (running) forceNext = true; else tick(true); reply({ ok: true }); }
   if (msg.type === "setting") { applySettingCommand(msg.text || "").then((t) => reply({ ok: !!t, text: t || HELP_TEXT })); return true; }
   if (msg.type === "settings") { getCfg().then((c) => reply({ ok: true, text: settingsText(c) })); return true; }

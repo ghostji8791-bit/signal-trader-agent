@@ -125,6 +125,8 @@
         chrome.runtime.sendMessage({ type: "setting", text: m.text }, (r) => reply({ ok: r && r.ok, text: r && r.text }));
       } else if (m.cmd === "settings") {
         chrome.runtime.sendMessage({ type: "settings" }, (r) => reply({ ok: true, text: r && r.text }));
+      } else if (m.cmd === "cleanup") {
+        chrome.runtime.sendMessage({ type: "cleanup" }, (r) => reply({ ok: !!(r && r.ok), text: r && r.text }));
       } else if (m.cmd === "report") {
         chrome.runtime.sendMessage({ type: "report" }, (r) => reply({ ok: true, text: r && r.text }));
       } else {

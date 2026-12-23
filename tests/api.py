@@ -5,7 +5,7 @@ os.environ.update(ST_BASE=BB,ST_PORT="8799",ST_SHARK_BASE="http://127.0.0.1:9911
 os.makedirs(os.path.join(BB,"data")); json.dump({"acct":{"bal":15025,"start":10000},"trades":[{"taken":True,"status":"CLOSED"}],"tg":{"token":None},"bias":{}},open(os.path.join(BB,"data","state.json"),"w"))
 sys.path[:0]=[HERE,os.path.join(HERE,"..","trader")]
 import mock; mock.start(); import brain as B, live, shark, market; shark.LIMIT.n=9999
-msgs=[]; B.tg=lambda m:msgs.append(m) or True
+msgs=[]; B.tg=lambda m:msgs.append(m) or True; B.S["cfg"]["own"]=False
 assert B.S["acct"]["bal"]==10000 and B.S["oldAcct"]["bal"]==15025 and os.path.exists(os.path.join(BB,"data","state_purana_v1.json"))
 threading.Thread(target=B.main,daemon=True).start(); time.sleep(1.5)
 def req(p,b=None,h={},tok=True,m=None):
@@ -66,6 +66,28 @@ s,j=req("/api/paper/order",{"pair":"BTCUSD","side":"BUY","sl":48000,"tp":50500})
 s,j=req("/api/chart?pair=XAUUSD&tf=15"); ok(f"future candles {j['fc'] and (j['fc']['pUp'],j['fc']['k'],len(j['fc']['candles']))}",bool(j["fc"]))
 print(open(B.LOG_F,encoding="utf-8").read()[-1500:] if "Traceback" in open(B.LOG_F,encoding="utf-8").read() else "log saaf")
 
+# --- app ka apna 9/21 signal (extension ke bina)
+import random, indicator
+rnd=random.Random(8); p0=3600; base=[]
+for i in range(3000):
+    q=[p0]
+    for _ in range(20): p0+=rnd.gauss(0,1.2); q.append(p0)
+    base.append([0,q[0],max(q),min(q),q[-1],1])
+R0=indicator.read(base); bx=next(x for x in R0["box"] if x["i"]>900); tx=next(x for x in R0["tri"] if x["i"]>900)
+def feed_at(i):
+    cur=int(time.time())//300*300; w=[list(x) for x in base[i-480:i+2]]
+    for j,x in enumerate(w): x[0]=cur-(len(w)-1-j)*300
+    return cur,w
+keep=market.klines; B.S["cfg"].update(own=True,tf15=False,tf60=False); B.S["bias"].clear(); B.S["lastPrice"].clear(); B.S["lastPrice"]["XAUUSD"]=1
+rn=B.now
+for name,g in (("box",bx),("triangle",tx)):
+    B.SCAN.clear(); n0=len(B.S["trades"]); m0=len(msgs); cur,w=feed_at(g["i"]); market.klines=lambda *a,**k:(w,"Shark"); B.now=lambda:cur+10; B.own_scan(); new=B.S["trades"][n0:]
+    ok(f"app ne khud {name} pakda", any(x["src"]=="auto5" and x["kind"]==name[:3] and (x["side"]=="BUY")==(g["d"]>0) for x in new))
+    if name=="triangle": ok("triangle skip, bina message", not new[-1]["taken"] and len(msgs)==m0)
+    n1=len(B.S["trades"]); B.SCAN.clear(); B.own_scan(); ok("wahi signal dobara nahi", len(B.S["trades"])==n1)
+req("/ev",{"type":"signal","pair":"XAUUSD","side":"BUY","t":5,"entry":10,"sl":9,"tp":12},tok=False); ok("extension ka double signal nahi gina", len(B.S["trades"])==n1)
+market.klines=keep; B.now=rn; B.S["cfg"]["own"]=False
+s,j=req("/api/chart?pair=BTCUSD&tf=5"); I=j["ind"]; ok("chart par EMA, X, box, triangle", len(I["f"])==len(j["k"]) and I["x"] and I["box"] and I["tri"])
 if os.name=="nt":
     raw=open(live.keyfile()).read(); ok("Windows tijori: key band hai aur khulti hai",'"dpapi"' in raw and B.live.vault.load(live.keyfile())["secret"]=="sekret")
     import run, app; ok("Edge ya Chrome mila: "+str(app.browser()),bool(app.browser()))

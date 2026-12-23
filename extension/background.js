@@ -53,20 +53,18 @@ let forceNext = false;
 // ---------------- Apne aap update ----------------
 // Extension folder me nayi files aate hi (version.txt badla) agent khud reload ho jata hai.
 // Settings, WhatsApp number, seekh - sab waise hi rehte hain.
-let bootVersion = null;
 async function fileVersion() {
   try { return (await (await fetch(chrome.runtime.getURL("version.txt"), { cache: "no-store" })).text()).trim(); } catch (e) { return null; }
 }
-fileVersion().then((v) => { bootVersion = v; });
 async function checkSelfUpdate() {
-  const v = await fileVersion();
-  if (bootVersion && v && v !== bootVersion) {
-    await log(`Naya version mila (${bootVersion} → ${v}), agent reload ho raha hai...`);
-    await chrome.storage.local.set({ updatedFrom: bootVersion });
-    chrome.runtime.reload();
-    return true;
-  }
-  return false;
+  const v = await fileVersion(), mine = chrome.runtime.getManifest().version;   // jo version abhi sach me chal raha hai
+  if (!v || v === mine) return false;
+  const { reloadTry } = await chrome.storage.local.get("reloadTry");
+  if (reloadTry && reloadTry.v === v && Date.now() - reloadTry.t < 10 * 60000) return false;   // reload ka chakkar na bane
+  await log(`Naya version mila (${mine} → ${v}), agent reload ho raha hai...`);
+  await chrome.storage.local.set({ updatedFrom: mine, reloadTry: { v, t: Date.now() } });
+  chrome.runtime.reload();
+  return true;
 }
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));

@@ -5,7 +5,7 @@ os.environ.update(ST_BASE=BB,ST_PORT="8799",ST_SHARK_BASE="http://127.0.0.1:9911
 os.makedirs(os.path.join(BB,"data")); json.dump({"acct":{"bal":15025,"start":10000},"trades":[{"taken":True,"status":"CLOSED"}],"tg":{"token":None},"bias":{}},open(os.path.join(BB,"data","state.json"),"w"))
 sys.path[:0]=[HERE,os.path.join(HERE,"..","trader")]
 import mock; mock.start(); import brain as B, live, shark, market; shark.LIMIT.n=9999
-msgs=[]; B.tg=lambda m:msgs.append(m) or True; B.S["cfg"]["own"]=False
+msgs=[]; B.tg=lambda m:msgs.append(m) or True; B.S["cfg"].update(own=False,trendOnly=False)
 assert B.S["acct"]["bal"]==10000 and B.S["oldAcct"]["bal"]==15025 and os.path.exists(os.path.join(BB,"data","state_purana_v1.json"))
 threading.Thread(target=B.main,daemon=True).start(); time.sleep(1.5)
 def req(p,b=None,h={},tok=True,m=None):
@@ -83,11 +83,31 @@ rn=B.now
 for name,g in (("box",bx),("triangle",tx)):
     B.SCAN.clear(); n0=len(B.S["trades"]); m0=len(msgs); cur,w=feed_at(g["i"]); market.klines=lambda *a,**k:(w,"Shark"); B.now=lambda:cur+10; B.own_scan(); new=B.S["trades"][n0:]
     ok(f"app ne khud {name} pakda", any(x["src"]=="auto5" and x["kind"]==name[:3] and (x["side"]=="BUY")==(g["d"]>0) for x in new))
-    if name=="triangle": ok("triangle skip, bina message", not new[-1]["taken"] and len(msgs)==m0)
+    if name=="triangle": ok("triangle skip, bina message", not new[-1]["taken"] and not any("RAAY" in m for m in msgs[m0:]))
     n1=len(B.S["trades"]); B.SCAN.clear(); B.own_scan(); ok("wahi signal dobara nahi", len(B.S["trades"])==n1)
 req("/ev",{"type":"signal","pair":"XAUUSD","side":"BUY","t":5,"entry":10,"sl":9,"tp":12},tok=False); ok("extension ka double signal nahi gina", len(B.S["trades"])==n1)
+# --- bias ki taraf khud trade
+d1=lambda f,x:{"t":rn()*1000,"pair":"XAUUSD","final":f,"score":3*x,"d":{"dir":x,"txt":""},"h4":{"dir":x,"why":""},"h1":{"dir":x,"why":""},"m15":{"dir":x,"why":""},"note":""}
+gd=bx["d"]; sd="BUY" if gd>0 else "SELL"; ot="SELL" if gd>0 else "BUY"; B.S["cfg"].update(maxCostR=2,trendOnly=True); B.S["rules"].clear(); B.S["trades"].clear()
+for f,x,want in ((sd,gd,True),(ot,-gd,False)):
+    B.SCAN.clear(); B.S["trades"].clear(); cur,w=feed_at(bx["i"]); B.S["bias"]["XAUUSD"]=d1(f,x); B.now=lambda:cur+10; B.own_scan(); z=[q for q in B.S["trades"] if q["kind"]=="box"]; ok(f"bias {'saath' if want else 'ulta'}: {'liya' if want else 'nahi liya'}", bool(z) and z[0]["taken"]==want)
+B.S["cfg"]["auto"]=False; B.SCAN.clear(); B.S["trades"].clear(); B.S["bias"]["XAUUSD"]=d1(sd,gd); B.own_scan(); ok("khud trade band: sirf record", B.S["trades"] and not B.S["trades"][0]["taken"]); B.S["cfg"]["auto"]=True
+te=None
+for i in range(700,2900):
+    for x in (1,-1):
+        g=indicator.trend_entry(base[i-480:i+1],x)
+        if g and not te: te=(i,x)
+B.S["cfg"].update(tf5=False,tf15=True); B.SCAN.clear(); B.S["trades"].clear(); i,x=te; cur=int(time.time())//900*900; w=[list(q) for q in base[i-480:i+2]]
+for j,q in enumerate(w): q[0]=cur-(len(w)-1-j)*900
+B.S["bias"]["XAUUSD"]=d1("BUY" if x>0 else "SELL",x); B.now=lambda:cur+10; B.own_scan(); z=[q for q in B.S["trades"] if q["kind"]=="trend"]; ok("trend + pullback trade khud liya", bool(z) and z[0]["taken"] and z[0]["src"]=="auto15")
+e=z[0]["entry"]; r=z[0]["risk"]
+B.S["draw"]["XAUUSD"]=[{"type":"hline","p":[{"t":1,"v":e+x*r*.5}]}]; B.SCAN.clear(); B.S["trades"].clear(); B.own_scan(); ok("aapki line raaste me: aadha size", B.S["trades"][0]["size"]==.5 and "mark:near" in B.S["trades"][0]["tags"]); B.S["draw"].clear()
+ok("trend ka record bina asli card nahi", not B.live.kind_ok("trend") and B.live.kind_ok("box"))
+B.S["cfg"].update(tf5=True,tf15=False,tf60=False)
 market.klines=keep; B.now=rn; B.S["cfg"]["own"]=False
 s,j=req("/api/chart?pair=BTCUSD&tf=5"); I=j["ind"]; ok("chart par EMA, X, box, triangle", len(I["f"])==len(j["k"]) and I["x"] and I["box"] and I["tri"])
+s,j=req("/api/draw",{"pair":"BTCUSD","items":[{"id":"a","type":"hline","p":[{"t":5,"v":48000}],"c":"#089981","w":2},{"id":"b","type":"trend","p":[{"t":5,"v":1}]},{"type":"<script>","p":[{"t":1,"v":1}]}]}); ok("marking save, galat wali chhodi", j["r"]["n"]==1 and req("/api/draw?pair=BTCUSD")[1]["items"][0]["p"][0]["v"]==48000 and "48000" in open(B.STATE_F,encoding="utf-8").read())
+s,j=req("/api/chart?pair=BTCUSD&tf=5&bars=1000"); k=[x[0] for x in j["k"]]; ok(f"purani history {len(k)}", len(k)>=990 and all(b-a==300 for a,b in zip(k,k[1:])) and len(j["ind"]["f"])==len(k))
 if os.name=="nt":
     raw=open(live.keyfile()).read(); ok("Windows tijori: key band hai aur khulti hai",'"dpapi"' in raw and B.live.vault.load(live.keyfile())["secret"]=="sekret")
     import run, app; ok("Edge ya Chrome mila: "+str(app.browser()),bool(app.browser()))

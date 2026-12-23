@@ -35,7 +35,7 @@ class H(BaseHTTPRequestHandler):
         raw=s.rfile.read(int(s.headers.get("Content-Length") or 0)).decode(); return raw,json.loads(raw or "{}")
     def do_POST(s):
         raw,b=s.body(); p=s.path
-        if p.startswith("/v1/market/klines"): return s.r(kl(b["pair"],b["interval"],b["limit"]))
+        if p.startswith("/v1/market/klines"): return s.r([x for x in kl(b["pair"],b["interval"],1500) if int(x["startTime"])<=int(b.get("endTime") or 9e15)][-b["limit"]:])
         if not s.sig(raw): return s.r({"message":"Invalid signature"},401)
         ST["log"].append((p,b))
         if "leverage" in p: return s.r({"updatedLeverage":b["leverage"]})

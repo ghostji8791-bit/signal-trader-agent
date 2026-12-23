@@ -23,8 +23,8 @@ def load_contracts():
         pass
     return len(CONTRACTS)
 
-def _binance(s, tf, n):
-    u = "https://fapi.binance.com/fapi/v1/klines?" + urllib.parse.urlencode({"symbol": s, "interval": tf, "limit": n})
+def _binance(s, tf, n, end=None):
+    u = "https://fapi.binance.com/fapi/v1/klines?" + urllib.parse.urlencode({"symbol": s, "interval": tf, "limit": n, **({"endTime": end} if end else {})})
     j = json.loads(urllib.request.urlopen(urllib.request.Request(u, headers={"User-Agent": "SignalTrader/2"}), timeout=10).read())
     return [[int(k[0] / 1000), float(k[1]), float(k[2]), float(k[3]), float(k[4]), float(k[5])] for k in j]
 
@@ -59,6 +59,27 @@ def klines(pair, tf="5", n=500, ttl=4, prio=False):
         k = [d[t] for t in sorted(d)]
         if len(k) > 3 and abs((k[-1][0] - k[-2][0]) - TF[tf][1]) < 2: return k[-n:], "TradingView"
     return [], None
+
+OLD = {}                       # (pair, tf) -> {t: candle}: chart peeche kheenchne ke liye purani history
+def history(pair, tf, n):
+    """Taaza 500 candles + jitni purani maangi. Ek baar me ek hi purana panna laate hain, taaki price limit na bhare."""
+    k, src = klines(pair, tf, 500, ttl=4)
+    if not k or src == "TradingView": return k, src
+    d = OLD.setdefault((pair, tf), {}); st = TF[tf][1]
+    if d and k[0][0] > max(d) + st * 3: d.clear()             # beech me khaali jagah ho to galat chart mat dikhao
+    for x in k: d[x[0]] = x
+    if n > len(d) and len(k) >= 400:
+        end, s = min(d) * 1000 - 1, sym(pair)
+        for fn in ((lambda: shark.klines(s, TF[tf][0], 500, end=end)) if src.startswith("Shark") else None, lambda: _binance(s, TF[tf][0], 500, end)):
+            try:
+                old = [x for x in fn() if x[0] < min(d)] if fn else []
+                if old and old[-1][0] >= min(d) - st * 3:
+                    for x in old: d[x[0]] = x
+                    break
+            except Exception: pass
+    if len(d) > 4000:
+        for t in sorted(d)[:-3500]: del d[t]
+    return [d[t] for t in sorted(d)][-max(n, 500):], src
 
 # ---------------------------------------------------------------- trend (extension wale hi niyam)
 def trend(b):

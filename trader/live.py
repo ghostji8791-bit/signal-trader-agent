@@ -41,6 +41,12 @@ def disconnect():
     vault.forget(keyfile()); API["c"] = None; L()["on"] = False
     CACHE.update(wallet=None, positions=[], err=None)
 
+def kind_ok(kind):
+    """Naya tareeka (trend + pullback) apna khud ka record banaye, tabhi asli paise ka card."""
+    if kind != "trend": return True
+    r = [t["R"] for t in B.S["trades"] if t["taken"] and t["status"] == "CLOSED" and t.get("kind") == "trend"]
+    return len(r) >= L()["needPaper"] and sum(r) > 0
+
 def readiness():
     """Asli trade ke liye paper record kaisa hai (fees kaat kar)."""
     ts = [t for t in B.S["trades"] if t["taken"] and t["status"] == "CLOSED" and t.get("src") != "app"]

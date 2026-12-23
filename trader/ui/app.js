@@ -43,7 +43,7 @@ const alpha = (h, a) => h + Math.round(a * 255).toString(16).padStart(2, "0");
 /* ============ sonar: kaunsa pair kis taraf jhuka hai ============ */
 const blips = {}; let sweep = 0;
 function sonar(dt, T) {
-  const [x, w, h] = fit($("#sonar")); x.clearRect(0, 0, w, h);
+  const [x, w, h] = fit($("#sonar")); if (w < 60 || h < 60) return; x.clearRect(0, 0, w, h);
   const cx = w / 2, cy = h - 26, R = Math.min(w / 2 - 14, h - 44), still = calm();
   x.lineWidth = 1; x.strokeStyle = C.reef;
   for (let i = 1; i <= 4; i++) { x.beginPath(); x.arc(cx, cy, R * i / 4, Math.PI, 0); x.stroke(); }
@@ -71,85 +71,6 @@ function sonar(dt, T) {
 }
 $("#sonar").onclick = (e) => { const r = e.target.getBoundingClientRect(); let best, bd = 26; for (const p of S?.pairs || []) if (p._x != null) { const d = Math.hypot(p._x - e.clientX + r.left, p._y - e.clientY + r.top); if (d < bd) { bd = d; best = p.p; } } if (best) pick(best); };
 
-/* ============ chart + future candles ============ */
-const V = { n: 90, off: 0, lo: null, hi: null, last: null, gT: 0, gKey: "", mx: null, my: null, drag: null, dirty: true };
-let G = null, IND = 1; try { IND = localStorage.st_ind !== "0"; } catch (e) { /* - */ }
-function chart(dt, T) {
-  const c = $("#chart"); if (!CH || !CH.k.length) return;
-  const ghostAge = (T - V.gT) / 1000, K = CH.k, f = CH.fc, fl = f && f.candles.length;
-  const [x, w, h] = fit(c), PR = 66, PB = 24, W = w - PR, H = h - PB, slots = V.n + (fl || 0) + 2, bw = W / slots;
-  const end = K.length - V.off, start = Math.max(0, end - V.n), vis = K.slice(start, end), last = K[K.length - 1];
-  V.last = V.last == null || Math.abs(V.last / last[4] - 1) > .02 || calm() ? last[4] : V.last + (last[4] - V.last) * Math.min(1, dt / 160);
-  let lo = Math.min(...vis.map((b) => b[3])), hi = Math.max(...vis.map((b) => b[2]));
-  const span0 = hi - lo;
-  if (f && !V.off) for (const g of f.candles) { lo = Math.min(lo, Math.max(g.lo, lo - span0 * .35)); hi = Math.max(hi, Math.min(g.hi, hi + span0 * .35)); }
-  const lines = tline(); for (const l of lines) if (l.v > lo - span0 * .8 && l.v < hi + span0 * .8) { lo = Math.min(lo, l.v); hi = Math.max(hi, l.v); }
-  const pad = (hi - lo) * .07 || 1; lo -= pad; hi += pad;
-  const e = calm() || V.lo == null || Math.abs((V.lo - lo) / (hi - lo)) > 3 ? 1 : Math.min(1, dt / 130); V.lo = V.lo == null ? lo : V.lo + (lo - V.lo) * e; V.hi = V.hi == null ? hi : V.hi + (hi - V.hi) * e;
-  const y = (p) => H - (p - V.lo) / (V.hi - V.lo) * H, X = (i) => (i - start + .5) * bw, inv = (yy) => V.lo + (H - yy) / H * (V.hi - V.lo);
-  G = { X, y, inv, start, end, bw, W, H, lines };
-  x.clearRect(0, 0, w, h);
-  /* grid */
-  const raw = (V.hi - V.lo) / 6, mg = 10 ** Math.floor(Math.log10(raw)), step = [1, 2, 2.5, 5, 10].map((q) => q * mg).find((q) => q >= raw);
-  x.font = `15px ${F}`; x.textBaseline = "middle"; x.textAlign = "left";
-  for (let p = Math.ceil(V.lo / step) * step; p < V.hi; p += step) { const yy = y(p); x.fillStyle = C.sea; x.fillRect(0, yy, W, 1); x.fillStyle = C.mist; x.fillText(px(p), W + 8, yy); }
-  x.textAlign = "center"; const every = Math.ceil(76 / bw);
-  for (let i = start; i < end; i++) if (i % every === 0) { x.fillStyle = C.mist; x.fillText(CH.step >= 86400 ? dhm(K[i][0]).slice(0, 6) : hm(K[i][0]), X(i), H + 13); }
-  x.save(); x.beginPath(); x.rect(0, 0, W, H); x.clip();
-  /* kal ka high / low */
-  x.textAlign = "left"; x.font = "13.5px Sofia";
-  for (const [v, n] of [[CH.pdh, "Kal ka high"], [CH.pdl, "Kal ka low"]]) if (v && v > V.lo && v < V.hi) { x.strokeStyle = alpha(C.mist, .55); x.lineWidth = 1; x.setLineDash([2, 5]); x.beginPath(); x.moveTo(0, y(v)); x.lineTo(W, y(v)); x.stroke(); x.setLineDash([]); x.fillStyle = C.mist; const yy = y(v), tx = W * .3; x.fillText(n, tx, yy < 20 ? yy + 12 : yy - 9); }
-  /* candles: hari khokhli, laal bhari */
-  const cw = Math.max(1.5, bw * .66);
-  const candle = (cx, o, hh, ll, cc, g) => { const u = cc >= o, col = g ? C.ghost : u ? C.up : C.down, t = y(Math.max(o, cc)), b = Math.max(y(Math.min(o, cc)), t + 1.4); x.strokeStyle = col; x.fillStyle = col; x.lineWidth = 1.3; x.beginPath(); x.moveTo(cx, y(hh)); x.lineTo(cx, t); x.moveTo(cx, b); x.lineTo(cx, y(ll)); x.stroke(); if (u && cw > 3.5) { x.fillStyle = C.deep; x.fillRect(cx - cw / 2, t, cw, b - t); x.strokeRect(cx - cw / 2, t, cw, b - t); } else x.fillRect(cx - cw / 2, t, cw, b - t); };
-  for (let i = start; i < end; i++) { const b = K[i], live = i === K.length - 1, cc = live ? V.last : b[4]; candle(X(i), b[1], Math.max(b[2], cc), Math.min(b[3], cc), cc); }
-  /* 9/21 EMA indicator */
-  const I = CH.ind; let bx = [];
-  if (I && IND) {
-    const ix = (t) => Math.round((t - K[0][0]) / CH.step) < K.length && K[Math.round((t - K[0][0]) / CH.step)]?.[0] === t ? Math.round((t - K[0][0]) / CH.step) : K.findIndex((b) => b[0] === t);
-    for (const [a, z, v, d] of I.line) { const p = ix(a), q = ix(z); if (q < start || p > end) continue; x.strokeStyle = alpha(d > 0 ? C.upt : C.downt, .8); x.lineWidth = 1.4; x.beginPath(); x.moveTo(X(p < 0 ? start : p), y(v)); x.lineTo(X(q), y(v)); x.stroke(); }
-    for (const [arr, col] of [[I.s, "#e8833a"], [I.f, "#5aa2f0"]]) { x.strokeStyle = col; x.lineWidth = 1.7; x.lineJoin = "round"; x.beginPath(); for (let i = start; i < end; i++) i === start ? x.moveTo(X(i), y(arr[i])) : x.lineTo(X(i), y(arr[i])); x.stroke(); }
-    const s4 = Math.max(3, Math.min(5, bw * .5));
-    for (const [t, d] of I.x) { const i = ix(t); if (i < start || i >= end) continue; const yy = d > 0 ? y(K[i][3]) + 12 : y(K[i][2]) - 12; x.strokeStyle = d > 0 ? C.upt : C.downt; x.lineWidth = 1.8; x.beginPath(); x.moveTo(X(i) - s4, yy - s4); x.lineTo(X(i) + s4, yy + s4); x.moveTo(X(i) + s4, yy - s4); x.lineTo(X(i) - s4, yy + s4); x.stroke(); }
-    for (const [t, d] of I.tri) { const i = ix(t); if (i < start || i >= end) continue; const yy = d > 0 ? y(K[i][3]) + 12 : y(K[i][2]) - 12; x.fillStyle = alpha(d > 0 ? C.upt : C.downt, .75); x.beginPath(); x.moveTo(X(i), yy - d * s4); x.lineTo(X(i) - s4, yy + d * s4); x.lineTo(X(i) + s4, yy + d * s4); x.fill(); }
-    bx = I.box.map(([t, d]) => [ix(t), d]).filter(([i]) => i >= start && i < end);
-  }
-  /* future candles */
-  if (f && !V.off) {
-    const base = K.findIndex((b) => b[0] === f.t), s0 = base < 0 ? K.length - 1 : base, dl = s0 === K.length - 2 ? V.last - f.candles[0].c : 0, /* chalti candle se jodo */ A = (i) => (calm() ? 1 : Math.max(0, Math.min(1, (ghostAge - i * .13) / .4)));
-    x.beginPath(); x.moveTo(X(Math.max(s0, K.length - 1)), y(V.last)); f.candles.forEach((g, i) => { const a = A(i); if (s0 + 1 + i >= K.length) x.lineTo(X(s0 + 1 + i), y(V.last + (g.hi + dl - V.last) * a)); }); [...f.candles].reverse().forEach((g, j) => { const i = fl - 1 - j, a = A(i); if (s0 + 1 + i >= K.length) x.lineTo(X(s0 + 1 + i), y(V.last + (g.lo + dl - V.last) * a)); }); x.closePath(); x.fillStyle = alpha(C.ghost, .1); x.fill();
-    const breathe = calm() ? .8 : .68 + .22 * Math.sin(T / 700);
-    f.candles.forEach((g, i) => { const n = s0 + 1 + i, a = A(i); if (a <= 0 || n < K.length - 0) return; const m = (v) => g.o + (v - g.o) * a; x.globalAlpha = breathe * a; x.setLineDash([3, 2.5]); candle(X(n), g.o + dl, m(g.h) + dl, m(g.l) + dl, m(g.c) + dl, 1); x.setLineDash([]); x.globalAlpha = 1; });
-    x.fillStyle = C.ghost; x.font = "14px Sofia"; x.textAlign = "right"; x.fillText("andaza", W - 6, Math.max(14, y(f.candles[fl - 1].hi + dl) - 10));
-  }
-  for (const [i, d] of bx) { x.font = "600 12.5px Sofia"; const n = d > 0 ? "BUY" : "SELL", w2 = x.measureText(n).width + 12, yy = d > 0 ? Math.min(y(K[i][3]) + 20, H - 20) : Math.max(y(K[i][2]) - 38, 2); x.fillStyle = d > 0 ? C.up : C.down; x.beginPath(); x.roundRect(X(i) - w2 / 2, yy, w2, 18, 3); x.fill(); x.fillStyle = d > 0 ? "#02201a" : "#2b0500"; x.textAlign = "center"; x.fillText(n, X(i), yy + 9.5); }
-  /* trades */
-  x.textAlign = "center";
-  for (const t of CH.trades) { let i = K.findIndex((b) => b[0] <= t.t && t.t < b[0] + CH.step); if (i < start || i >= end || (!t.taken && t.kind === "tri")) continue; const buy = t.side === "BUY", yy = buy ? y(K[i][3]) + 13 : y(K[i][2]) - 13; x.fillStyle = t.taken ? (buy ? C.upt : C.downt) : alpha(C.mist, .7); x.beginPath(); x.arc(X(i), yy, 4.5, 0, 7); x.fill(); x.strokeStyle = C.foam; x.lineWidth = 1.2; if (t.taken) x.stroke(); if (t.status === "CLOSED" && t.taken && bw > 5) { x.font = `15px ${F}`; x.fillText(sg(t.R, 1), X(i), yy + (buy ? 15 : -15)); } }
-  x.restore();
-  /* SL / target / entry line (ticket wali kheenchi ja sakti hai) */
-  x.font = `600 15px ${F}`;
-  for (const l of lines) { const yy = y(l.v); if (yy < 0 || yy > H) continue; x.strokeStyle = l.c; x.lineWidth = V.drag && V.drag.k === l.k ? 2.5 : 1.3; x.setLineDash(l.k ? [7, 4] : []); x.beginPath(); x.moveTo(0, yy); x.lineTo(W, yy); x.stroke(); x.setLineDash([]); x.fillStyle = l.c; x.textAlign = "left"; const tw = x.measureText(l.n).width + 14; x.fillRect(l.k ? 90 : 8, yy - 10, tw, 20); x.fillStyle = C.deep; x.fillText(l.n, l.k ? 97 : 15, yy + .5); }
-  /* abhi ka price */
-  const ly = y(V.last), up = last[4] >= last[1]; x.fillStyle = up ? C.up : C.down; x.fillRect(W, ly - 11, PR, 22); x.fillStyle = up ? "#02201a" : "#2b0500"; x.textAlign = "left"; x.fillText(px(V.last), W + 8, ly + .5);
-  if (!V.off && !calm()) { const pu = T % 1800 / 1800; x.strokeStyle = alpha(up ? C.up : C.down, 1 - pu); x.lineWidth = 1.5; x.beginPath(); x.arc(X(K.length - 1), ly, 3 + pu * 13, 0, 7); x.stroke(); }
-  /* crosshair */
-  const tip = $("#ctip"); if (V.mx != null && V.mx < W && V.my < H && !V.drag && !V.pan) { const i = Math.floor(V.mx / bw) + start, b = K[i], g = !b && f && f.candles[i - K.length + (K[K.length - 1][0] > f.t ? 1 : 0)]; x.strokeStyle = alpha(C.mist, .5); x.lineWidth = 1; x.beginPath(); x.moveTo(0, V.my); x.lineTo(W, V.my); x.moveTo(X(i), 0); x.lineTo(X(i), H); x.stroke(); x.fillStyle = C.reef; x.fillRect(W, V.my - 11, PR, 22); x.fillStyle = C.foam; x.fillText(px(inv(V.my)), W + 8, V.my + .5);
-    if (b || g) { const o = b || [g.t, g.o, g.h, g.l, g.c]; tip.hidden = false; tip.innerHTML = `${g ? '<b class="gh">Andaza</b> ' : ""}${dhm(o[0])}<br><span class="num">O ${px(o[1])} &nbsp;H ${px(o[2])}<br>L ${px(o[3])} &nbsp;C ${px(o[4])}</span>`; tip.style.left = (V.mx > W / 2 ? V.mx - tip.offsetWidth - 14 : V.mx + 14) + "px"; tip.style.top = Math.min(V.my + 14, H - 70) + "px"; } else tip.hidden = true; } else tip.hidden = true;
-}
-function tline() {
-  const o = []; if (!S) return o;
-  for (const t of S.open.filter((t) => t.pair === pair).slice(0, 3)) o.push({ v: t.entry, n: `${t.side} entry`, c: C.foam }, { v: t.sl, n: t.be ? "SL (entry par)" : "SL", c: C.down }, { v: t.tp, n: "Target", c: C.up });
-  if (TK.on) { const a = +$("#tsl").value, b = +$("#ttp").value; if (a) o.push({ k: "sl", v: a, n: "SL kheencho", c: C.down }); if (b) o.push({ k: "tp", v: b, n: "Target kheencho", c: C.up }); }
-  return o;
-}
-{ const w = $("#cwrap"), at = (e) => { const r = w.getBoundingClientRect(); V.mx = e.clientX - r.left; V.my = e.clientY - r.top; };
-  const near = () => G && G.lines.find((l) => l.k && Math.abs(G.y(l.v) - V.my) < 9);
-  w.onpointermove = (e) => { at(e); if (V.drag) { $(V.drag.k === "sl" ? "#tsl" : "#ttp").value = plain(G.inv(V.my)); info(); } else if (V.pan) V.off = Math.max(0, Math.min(CH.k.length - 30, Math.round(V.pan.o + (V.mx - V.pan.x) / G.bw))); w.style.cursor = V.drag || near() ? "ns-resize" : V.pan ? "grabbing" : "crosshair"; };
-  w.onpointerdown = (e) => { at(e); if (!CH || !G) return; w.setPointerCapture(e.pointerId); const l = near(); if (l) V.drag = l; else V.pan = { x: V.mx, o: V.off }; };
-  w.onpointerup = w.onpointercancel = () => { V.drag = V.pan = null; }; w.onpointerleave = () => { V.mx = null; };
-  w.addEventListener("wheel", (e) => { e.preventDefault(); V.n = Math.max(25, Math.min(230, Math.round(V.n * (e.deltaY > 0 ? 1.12 : .89)))); }, { passive: false }); w.ondblclick = () => { V.off = 0; V.n = 90; }; }
-
 /* ============ chhoti animation ============ */
 let think = 0;
 function wave(T) { const [x, w, h] = fit($("#wave")); x.clearRect(0, 0, w, h); const a = calm() ? 0 : Math.max(.12, think); think = Math.max(0, think - .006); x.strokeStyle = C.ghost; x.lineWidth = 1.8; x.beginPath(); for (let i = 0; i <= w; i += 2) { const q = Math.sin(i / w * Math.PI), v = (Math.sin(i / 7 + T / 190) * .6 + Math.sin(i / 3.6 - T / 120) * .4) * q * a * h * .46; i ? x.lineTo(i, h / 2 + v) : x.moveTo(i, h / 2 + v); } x.stroke(); }
@@ -157,11 +78,11 @@ function logo(x, r, p) { x.lineCap = "round"; x.lineWidth = r * .16; for (let i 
 { const c = $("#logo"), x = c.getContext("2d"); x.translate(28, 24); logo(x, 26, 0); }
 const t00 = performance.now();
 function boot(T) { const b = $("#boot"); if (!b) return; const t = (T - t00) / 1000, [x, w, h] = fit($("#bootc")); x.clearRect(0, 0, w, h); for (let i = 0; i < 4; i++) { const q = t * 1.15 - i * .22; if (q <= 0 || q > 1.3) continue; x.strokeStyle = alpha(C.upt, Math.max(0, .75 * (1 - q / 1.3))); x.lineWidth = 2.5; x.beginPath(); x.arc(w / 2, h / 2, q * Math.max(w, h) * .5, 0, 7); x.stroke(); } if ((t > 1.35 || calm()) && S) { b.classList.add("off"); setTimeout(() => b.remove(), 480); } else if (t > 5) $("#boott").textContent = "Agent se jud raha hoon..."; }
-let pT = 0; function frame(T) { requestAnimationFrame(frame); if (document.hidden) return; const dt = Math.min(100, T - pT); if (dt < 30) return; pT = T; boot(T); if (view === "cockpit") { sonar(dt, T); chart(dt, T); wave(T); } if (view === "cockpit") rings(); }
+let pT = 0; function frame(T) { requestAnimationFrame(frame); if (document.hidden) return; const dt = Math.min(100, T - pT); if (dt < 30) return; pT = T; boot(T); if (view === "cockpit") { sonar(dt, T); if (typeof chart === "function") chart(dt, T); wave(T); } if (view === "cockpit") rings(); }
 
 /* ============ data ============ */
 let busy; async function pull() { if (busy) return busy; return (busy = (async () => { try { const s = await api("state"); const first = !S; down = 0; const old = S; S = s; draw(old, first); } catch (e) { if (++down > 2) { banner("Agent se jawab nahi aa raha. Kuch second me khud wapas aa jayega.", 1); } } finally { busy = null; } })()); }
-let cseq = 0; async function pullChart() { if (!pair || view !== "cockpit") return; const q = ++cseq; try { const c = await api(`chart?pair=${encodeURIComponent(pair)}&tf=${tf}`); if (q !== cseq) return; const k = c.fc ? `${pair}|${tf}|${c.fc.t}` : ""; if (k !== V.gKey) { V.gKey = k; V.gT = performance.now(); } if (!CH || CH.pair !== c.pair || CH.tf !== c.tf) { V.lo = V.hi = V.last = null; V.off = 0; } CH = c; chead(); if (!TK.touched) auto(); info(); } catch (e) { /* agli baar */ } }
+let cseq = 0; async function pullChart() { if (!pair || view !== "cockpit") return; const q = ++cseq; try { const nw = !CH || CH.pair !== pair || CH.tf !== tf; if (nw) V.bars = 500; const c = await api(`chart?pair=${encodeURIComponent(pair)}&tf=${tf}&bars=${V.bars}`); if (q !== cseq) return; const fr = !CH || CH.pair !== c.pair, ft = fr || CH.tf !== c.tf; CH = c; chartData(c, fr); if (ft && !fr) { resetView(); V.last = null; DR.rule = DR.tmp = null; } chead(); if (!TK.touched) auto(); info(); } catch (e) { /* agli baar */ } }
 function pick(p) { if (p === pair) return; pair = p; TK.touched = 0; try { localStorage.st_pair = p; } catch (e) { /* - */ } pairsUI(); pullChart(); }
 function banner(h, bad) { const b = $("#banner"); if (!h) { b.hidden = true; return; } b.hidden = false; b.innerHTML = h; b.style.background = bad ? C.down : ""; }
 
@@ -176,7 +97,7 @@ function draw(old, first) {
   if (down === 0) S.update ? banner('Naya update taiyaar hai. Asli trade mode chalu hai isliye khud nahi lagaya. <button id="upb">Abhi lagao</button>') : banner(S.old && !seen("v2") ? `Purana paper balance ${usd(S.old.bal)} sahi nahi tha: usme fees nahi kat-ti thi aur entry asli se behtar maani jati thi. Isliye naya sahi hisaab ${usd(S.acct.start)} se shuru kiya. <button id="v2b">Samajh gaya</button>` : "");
   if ($("#v2b")) $("#v2b").onclick = () => { try { localStorage.st_v2 = 1; } catch (e) { S.old = null; } draw(S); }; if ($("#upb")) $("#upb").onclick = () => act("update", {}, "Update lag raha hai, app 1 minute me wapas aayega");
   if (!pair) { let p; try { p = localStorage.st_pair; } catch (e) { /* - */ } pair = S.pairs.some((q) => q.p === p) ? p : S.pairs[0]?.p; pullChart(); }
-  pairsUI(old); openUI(); permUI(old); sochUI(first); if (old) { const a = new Set(old.open.map((t) => t.id)); for (const t of old.open) if (t.status === "OPEN" && !S.open.some((q) => q.id === t.id)) ping(S.today.usd >= old.today.usd ? "win" : "loss"); }
+  pairsUI(old); openUI(); permUI(old); autoUI(); sochUI(first); if (old) { const a = new Set(old.open.map((t) => t.id)); for (const t of old.open) if (t.status === "OPEN" && !S.open.some((q) => q.id === t.id)) ping(S.today.usd >= old.today.usd ? "win" : "loss"); }
   ({ trades: tradesUI, seekh: seekhUI, report: reportUI, set: setUI }[view] || (() => {}))(first);
 }
 const seen = (k) => { try { return localStorage["st_" + k]; } catch (e) { return 1; } };
@@ -190,15 +111,15 @@ function pairsUI() {
   $$(".pr").forEach((b) => (b.onclick = () => pick(b.dataset.p)));
 }
 const TFN = [["5", "5m"], ["15", "15m"], ["60", "1H"], ["240", "4H"], ["D", "1D"]];
-$("#tfs").innerHTML = TFN.map(([k, n]) => `<button data-t="${k}">${n}</button>`).join(""); $("#indb").onclick = () => { IND = !IND; try { localStorage.st_ind = IND ? "1" : "0"; } catch (e) { /* - */ } $("#indb").classList.toggle("on", !!IND); };
-$$("#tfs button").forEach((b) => (b.onclick = () => { tf = b.dataset.t; TK.touched = 0; chead(); pullChart(); }));
+$("#tfs").innerHTML = TFN.map(([k, n]) => `<button data-t="${k}">${n}</button>`).join(""); $$("#tfs button").forEach((b) => (b.onclick = () => { tf = b.dataset.t; TK.touched = 0; chead(); pullChart(); }));
 function chead() {
   $("#cpair").textContent = pair || "–"; $$("#tfs button").forEach((b) => b.classList.toggle("on", b.dataset.t === tf));
-  const e = $("#cempty"), k = CH?.k || []; e.hidden = !!k.length; if (!k.length) { e.innerHTML = `<p>${esc(pair)} ki candles abhi nahi mil rahi.<br>Internet dekho, ya Chrome me TradingView wala agent chalu karo.</p>`; $("#fcbox").innerHTML = ""; return; }
-  $("#cprice").textContent = px(k[k.length - 1][4]); const f = CH.fc; $("#indb").classList.toggle("on", !!IND);
+  const e = $("#cempty"), k = CH?.pair === pair ? CH.k : CH?.k || []; e.hidden = !!k.length; if (!k.length) { e.innerHTML = `<p>${esc(pair)} ki candles abhi nahi mil rahi.<br>Internet dekho, ya Chrome me TradingView wala agent chalu karo.</p>`; $("#fcbox").innerHTML = ""; return; }
+  $("#cprice").textContent = px(k[k.length - 1][4]); const f = CH.fc;
+  if (!FCS) { $("#fcbox").innerHTML = ""; return; }
   if (!f) { $("#fcbox").innerHTML = "Future candles ke liye zyada history chahiye"; return; }
   const s = f.stat, hit = s.n ? Math.round(100 * s.w / s.n) : null;
-  $("#fcbox").innerHTML = `<b>Agli ${f.H} candle: ${f.pUp >= 60 ? "upar ka jhukaav" : f.pUp <= 40 ? "neeche ka jhukaav" : "koi saaf taraf nahi"}</b> <span class="num">(${f.k} me se ${Math.round(f.k * f.pUp / 100)} baar upar)</span><br>` + (s.n >= 10 ? `Mera record: ${s.n} me ${hit}% sahi. ${hit > 55 && s.n >= 50 ? "" : "Sikka uchhalne par 50% hota hai."}` : `Record ban raha hai (${s.n}/10). Abhi is par trade mat lo.`);
+  $("#fcbox").innerHTML = `<b>Agli ${f.H} candle: ${f.pUp >= 60 ? "upar ka jhukaav" : f.pUp <= 40 ? "neeche ka jhukaav" : "koi saaf taraf nahi"}</b> <span class="num">(${f.k} me se ${Math.round(f.k * f.pUp / 100)} baar upar)</span>. ` + (s.n >= 10 ? `Record ${hit}% sahi${hit > 55 && s.n >= 50 ? "" : ", sikka 50%"}` : `Record ban raha hai (${s.n}/10), is par trade mat lo`);
 }
 function openUI() {
   const rows = S.live.positions.map((p) => ({ live: 1, p })).concat(S.open.map((t) => ({ t })));
@@ -228,7 +149,13 @@ function permUI(old) {
 }
 const gone = new Set();
 function hold(b, fn) { let t; const off = () => { clearTimeout(t); b.classList.remove("h"); }; const on = (e) => { if (e.type === "keydown" && (e.repeat || ![" ", "Enter"].includes(e.key))) return; e.preventDefault(); b.classList.add("h"); clearTimeout(t); t = setTimeout(() => { off(); b.disabled = true; fn(); }, 1200); }; b.onpointerdown = b.onkeydown = on; b.onpointerup = b.onpointerleave = b.onkeyup = b.onblur = off; }
-function rings() { for (const c of $$(".cd")) { const [x, w] = fit(c), t0 = +c.dataset.t, e = +c.dataset.e, now = Date.now() / 1000, p = Math.max(0, Math.min(1, (e - now) / (e - t0))), s = Math.max(0, Math.round(e - now)); x.clearRect(0, 0, w, w); x.lineWidth = 3; x.strokeStyle = C.reef; x.beginPath(); x.arc(w / 2, w / 2, w / 2 - 3, 0, 7); x.stroke(); x.strokeStyle = C.ghost; x.beginPath(); x.arc(w / 2, w / 2, w / 2 - 3, -Math.PI / 2, -Math.PI / 2 + p * Math.PI * 2); x.stroke(); x.fillStyle = C.foam; x.font = `600 14px ${F}`; x.textAlign = "center"; x.textBaseline = "middle"; x.fillText(s > 99 ? Math.ceil(s / 60) + "m" : s, w / 2, w / 2 + .5); } }
+function rings() { for (const c of $$(".cd")) { if (c.clientWidth < 10) continue; const [x, w] = fit(c), t0 = +c.dataset.t, e = +c.dataset.e, now = Date.now() / 1000, p = Math.max(0, Math.min(1, (e - now) / (e - t0))), s = Math.max(0, Math.round(e - now)); x.clearRect(0, 0, w, w); x.lineWidth = 3; x.strokeStyle = C.reef; x.beginPath(); x.arc(w / 2, w / 2, w / 2 - 3, 0, 7); x.stroke(); x.strokeStyle = C.ghost; x.beginPath(); x.arc(w / 2, w / 2, w / 2 - 3, -Math.PI / 2, -Math.PI / 2 + p * Math.PI * 2); x.stroke(); x.fillStyle = C.foam; x.font = `600 14px ${F}`; x.textAlign = "center"; x.textBaseline = "middle"; x.fillText(s > 99 ? Math.ceil(s / 60) + "m" : s, w / 2, w / 2 + .5); } }
+/* khud paper trade */
+function autoUI() {
+  const c = S.cfg, n = S.open.filter((t) => t.src !== "app").length, k = `${c.auto}|${c.trendOnly}|${n}|${S.today.n}`; if (k === $("#auto").dataset.k) return; $("#auto").dataset.k = k;
+  $("#auto").innerHTML = `<label class="tgl"><input type="checkbox" id="aon" ${c.auto ? "checked" : ""}><i></i><span><b>Auto paper trade</b><small>${c.auto ? (n ? `${n} chal raha, aaj ${S.today.n} band` : "Mauke ka intezar") : "Band: sirf raay dega"}</small></span></label><label class="tgl"><input type="checkbox" id="atr" ${c.trendOnly ? "checked" : ""}><i></i><span><b>Bias ki taraf</b><small>${c.trendOnly ? "Ulti taraf ka trade nahi" : "Dono taraf ke trade"}</small></span></label>`;
+  $("#aon").onchange = (e) => act("cfg", { auto: e.target.checked }, e.target.checked ? "Agent ab khud paper trade lega" : "Agent paper trade nahi lega, sirf raay dega"); $("#atr").onchange = (e) => act("cfg", { trendOnly: e.target.checked }, "Setting save hui");
+}
 /* soch */
 let lastTh = 0; const ICO = { yes: ["M4 10l4 4 8-9", "upt"], no: ["M5 5l9 9M14 5l-9 9", "downt"], half: ["M4 9.5h11", "ghost"] };
 function sochUI(first) {
@@ -264,7 +191,7 @@ async function tradesUI() {
   const g = `${S.all.n}|${S.skip.n}|${S.open.map((t) => t.id + t.status)}|${tfl}|${topen}`; if (g === tsig) return; tsig = g; try { TR = (await api("trades")).trades; } catch (e) { return; }
   const cz = Object.fromEntries(S.causes.map((c) => [c.k, c])), rows = TR.filter((t) => (tfl === "sab" ? 1 : tfl === "skip" ? !t.taken : tfl === "loss" ? t.taken && t.R < 0 : t.taken)).slice(0, 150);
   const R = { TP: "Target", SL: "SL", BE: "Cost-to-cost", TIME: "Time poora", HATH: "Aapne band kiya" };
-  $("#tlist").innerHTML = rows.length ? `<table><thead><tr><th>Kab</th><th>Pair</th><th class="r">Entry</th><th class="r">Bahar</th><th>Kaise khatam</th><th class="r">Fees</th><th class="r">Natija</th></tr></thead><tbody>${rows.map((t) => `<tr class="t" data-i="${t.id}" tabindex="0"><td class="mu">${dhm(t.t)}</td><td><b class="${t.side === "BUY" ? "up" : "dn"}">${t.side}</b> ${esc(t.pair)}${t.tf ? ` <span class="mu">${t.tf === "60" ? "1H" : t.tf + "m"}${t.kind === "tri" ? " triangle" : ""}</span>` : ""}${t.src === "app" ? ' <span class="mu">(aapka)</span>' : ""}</td><td class="num">${px(t.entry)}</td><td class="num">${px(t.exitPx)}</td><td>${t.status === "CLOSED" ? R[t.exit] || t.exit : t.status === "OPEN" ? "Chal raha hai" : t.status === "PENDING" ? "Entry ka intezar" : `<span class="mu">${esc(t.noWhy || "Entry nahi mili")}</span>`}${t.cause && cz[t.cause] ? `<br><span class="mu">${esc(cz[t.cause].name)}</span>` : ""}</td><td class="num mu">${t.cost != null ? t.cost.toFixed(2) + "R" : ""}</td><td class="num ${cl(t.R)}">${t.R != null ? sg(t.R) + "R" : ""}${t.taken && t.R != null ? `<br><span style="font-size:15px">${usd(t.pnl)}</span>` : ""}</td></tr>${topen === t.id ? `<tr class="ex"><td></td><td colspan="6">${t.taken ? "Kyun liya" : "Kyun nahi liya"}: ${esc(t.why)}. ${t.status === "CLOSED" ? `Sabse zyada ${t.mfe.toFixed(1)}R profit tak gaya, ${t.mae.toFixed(1)}R ulta gaya. ` : ""}${t.cause && cz[t.cause] ? esc(cz[t.cause].txt) : t.R < 0 && t.status === "CLOSED" ? "Loss ki wajah ki jaanch chal rahi hai (24 candle tak dekhta hoon)." : ""}</td></tr>` : ""}`).join("")}</tbody></table>` : `<p class="mu">${tfl === "loss" ? "Koi loss nahi." : "Yahan abhi kuch nahi. Cockpit se paper trade lagao ya agle signal ka intezar karo."}</p>`;
+  $("#tlist").innerHTML = rows.length ? `<table><thead><tr><th>Kab</th><th>Pair</th><th class="r">Entry</th><th class="r">Bahar</th><th>Kaise khatam</th><th class="r">Fees</th><th class="r">Natija</th></tr></thead><tbody>${rows.map((t) => `<tr class="t" data-i="${t.id}" tabindex="0"><td class="mu">${dhm(t.t)}</td><td><b class="${t.side === "BUY" ? "up" : "dn"}">${t.side}</b> ${esc(t.pair)}${t.tf ? ` <span class="mu">${t.tf === "60" ? "1H" : t.tf + "m"}${t.kind === "tri" ? " triangle" : t.kind === "trend" ? " trend" : ""}</span>` : ""}${t.src === "app" ? ' <span class="mu">(aapka)</span>' : ""}</td><td class="num">${px(t.entry)}</td><td class="num">${px(t.exitPx)}</td><td>${t.status === "CLOSED" ? R[t.exit] || t.exit : t.status === "OPEN" ? "Chal raha hai" : t.status === "PENDING" ? "Entry ka intezar" : `<span class="mu">${esc(t.noWhy || "Entry nahi mili")}</span>`}${t.cause && cz[t.cause] ? `<br><span class="mu">${esc(cz[t.cause].name)}</span>` : ""}</td><td class="num mu">${t.cost != null ? t.cost.toFixed(2) + "R" : ""}</td><td class="num ${cl(t.R)}">${t.R != null ? sg(t.R) + "R" : ""}${t.taken && t.R != null ? `<br><span style="font-size:15px">${usd(t.pnl)}</span>` : ""}</td></tr>${topen === t.id ? `<tr class="ex"><td></td><td colspan="6">${t.taken ? "Kyun liya" : "Kyun nahi liya"}: ${esc(t.why)}. ${t.status === "CLOSED" ? `Sabse zyada ${t.mfe.toFixed(1)}R profit tak gaya, ${t.mae.toFixed(1)}R ulta gaya. ` : ""}${t.cause && cz[t.cause] ? esc(cz[t.cause].txt) : t.R < 0 && t.status === "CLOSED" ? "Loss ki wajah ki jaanch chal rahi hai (24 candle tak dekhta hoon)." : ""}</td></tr>` : ""}`).join("")}</tbody></table>` : `<p class="mu">${tfl === "loss" ? "Koi loss nahi." : "Yahan abhi kuch nahi. Cockpit se paper trade lagao ya agle signal ka intezar karo."}</p>`;
   $$("tr.t").forEach((r) => { r.onclick = () => { topen = topen === r.dataset.i ? null : r.dataset.i; tradesUI(); }; r.onkeydown = (e) => e.key === "Enter" && r.onclick(); });
 }
 let eqm = null; function equity() {
@@ -300,7 +227,7 @@ function setUI() {
   if ($("#dis")) $("#dis").onclick = () => ask($("#dis"), "Pakka hatao?", () => act("live/disconnect", {}, "Key hata di"));
   const num = (id, v, a, z, st) => `<input type="number" data-k="${id}" value="${v}" min="${a}" max="${z}" step="${st}">`, chk = (id, v) => `<input type="checkbox" data-k="${id}" ${v ? "checked" : ""}>`, H = L.hard, Z = S.cfgLim;
   $("#slive").innerHTML = row("Margin", "Shark me kaunsa balance use ho", `<select data-k="asset"><option ${L.asset === "INR" ? "selected" : ""}>INR</option><option ${L.asset === "USDT" ? "selected" : ""}>USDT</option></select>`) + row("Har trade me risk %", `SL lage to balance ka itna jaye. Zyada se zyada ${H.riskPct[1]}%`, num("riskPct", L.riskPct, ...H.riskPct, .1)) + row("Din ki loss limit %", "Itna loss hote hi kal tak asli trade par taala", num("dayLossPct", L.dayLossPct, ...H.dayLossPct, .5)) + row("Ek saath khule trade", "Isse zyada asli trade nahi", num("maxOpen", L.maxOpen, ...H.maxOpen, 1)) + row("Leverage", `Zyada se zyada ${H.lev[1]}x. Kam leverage matlab liquidation door`, num("lev", L.lev, ...H.lev, 1)) + row("Pehle kitne paper trade", "Agent ke asli trade ka taala khulne se pehle", num("needPaper", L.needPaper, ...H.needPaper, 10));
-  const c = S.cfg; $("#scfg").innerHTML = row("App khud signal nikale", "9/21 EMA ke niyam app ke andar. Chrome band ho tab bhi chalta hai, candle band hone par", chk("own", c.own)) + row("5m ke signal", "Sabse zyada signal, par fees ka hissa sabse bada", chk("tf5", c.tf5)) + row("15m ke signal", "Beech ka rasta", chk("tf15", c.tf15)) + row("1H ke signal", "Kam signal, fees ka asar sabse kam", chk("tf60", c.tf60)) + row("Paper risk %", "Har paper trade me balance ka kitna", num("riskPct", c.riskPct, ...Z.riskPct, .1)) + row("Target", "Risk ka kitna guna (2 matlab 1:2)", num("rr", c.rr, ...Z.rr, .5)) + row("SL kitna guna", "1 matlab signal wala SL, 1.5 matlab dedh guna bada", num("slMult", c.slMult, ...Z.slMult, .1)) + row("1:1 par SL ko entry par lao", "Cost-to-cost wala niyam", chk("be", c.be)) + row("Fees ki limit", "Fees risk ke itne hisse se zyada ho to trade nahi (0.35 matlab 35%)", num("maxCostR", c.maxCostR, ...Z.maxCostR, .05)) + row("Taker fee %", S.conn.contracts ? "Shark ki asli fee mil rahi hai, wahi lag rahi hai" : "Shark ki fee na mile to ye maani jayegi. GST alag se judta hai", num("takerPct", c.takerPct, ...Z.takerPct, .01)) + row("Ek taraf ke trade", "BTC, ETH, SOL jaise ek saath chalte hain, isliye limit", num("maxSame", c.maxSame, ...Z.maxSame, 1)) + row("Din ki loss limit (R)", "Itne R loss ke baad aaj naya trade nahi", num("dayStopR", c.dayStopR, ...Z.dayStopR, 1)) + row("Awaaz", "Signal, ijaazat aur trade band hone par", chk("sound", c.sound)) + row("Animation", "PC slow lage to band karo", chk("motion", c.motion));
+  const c = S.cfg; $("#scfg").innerHTML = row("App khud signal nikale", "9/21 EMA ke niyam app ke andar. Chrome band ho tab bhi chalta hai, candle band hone par", chk("own", c.own)) + row("Trend + pullback trade", "Bias saaf ho aur price EMA 21 tak aakar wapas mude, to 15m / 1H par entry", chk("trendTr", c.trendTr)) + row("5m ke signal", "Sabse zyada signal, par fees ka hissa sabse bada", chk("tf5", c.tf5)) + row("15m ke signal", "Beech ka rasta", chk("tf15", c.tf15)) + row("1H ke signal", "Kam signal, fees ka asar sabse kam", chk("tf60", c.tf60)) + row("Paper risk %", "Har paper trade me balance ka kitna", num("riskPct", c.riskPct, ...Z.riskPct, .1)) + row("Target", "Risk ka kitna guna (2 matlab 1:2)", num("rr", c.rr, ...Z.rr, .5)) + row("SL kitna guna", "1 matlab signal wala SL, 1.5 matlab dedh guna bada", num("slMult", c.slMult, ...Z.slMult, .1)) + row("1:1 par SL ko entry par lao", "Cost-to-cost wala niyam", chk("be", c.be)) + row("Fees ki limit", "Fees risk ke itne hisse se zyada ho to trade nahi (0.35 matlab 35%)", num("maxCostR", c.maxCostR, ...Z.maxCostR, .05)) + row("Taker fee %", S.conn.contracts ? "Shark ki asli fee mil rahi hai, wahi lag rahi hai" : "Shark ki fee na mile to ye maani jayegi. GST alag se judta hai", num("takerPct", c.takerPct, ...Z.takerPct, .01)) + row("Ek taraf ke trade", "BTC, ETH, SOL jaise ek saath chalte hain, isliye limit", num("maxSame", c.maxSame, ...Z.maxSame, 1)) + row("Din ki loss limit (R)", "Itne R loss ke baad aaj naya trade nahi", num("dayStopR", c.dayStopR, ...Z.dayStopR, 1)) + row("Awaaz", "Signal, ijaazat aur trade band hone par", chk("sound", c.sound)) + row("Animation", "PC slow lage to band karo", chk("motion", c.motion));
   for (const [id, p] of [["#slive", "live/cfg"], ["#scfg", "cfg"]]) $$(id + " [data-k]").forEach((i) => (i.onchange = async () => { const r = await act(p, { [i.dataset.k]: i.type === "checkbox" ? i.checked : i.value }, "Setting save hui"); if (!r) { setK = ""; i.blur(); setUI(); } document.body.classList.toggle("calm", !S.cfg.motion); }));
   const on = S.conn.bars != null && S.conn.bars < 240; $("#sext").innerHTML = row(on ? "Signal padh rahi hai" : "Ruki hui hai", "Chrome extension jo TradingView se BUY/SELL signal padhta hai. Badlav 1 minute me lagta hai", `<button class="x" id="exb">${on ? "Pause karo" : "Chalu karo"}</button>`); $("#exb").onclick = () => act("ext", { on: !on }, on ? "1 minute me ruk jayega" : "1 minute me chalu ho jayega");
   $("#sapp").innerHTML = row("Version", "Update khud aata hai. Asli mode me aapse pooch kar lagta hai", `<b style="justify-self:end">${esc(S.version)}</b>`) + row("Paper account zero se shuru", "Balance wapas start par. Seekha hua rahega", `<button class="x" id="prs">Reset</button>`); $("#prs").onclick = () => ask($("#prs"), "Pakka reset?", () => act("paper/reset", { start: 10000 }, "Paper account $10,000 se shuru"));

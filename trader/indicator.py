@@ -51,6 +51,21 @@ def read(k):
     tri.sort(key=lambda t: t["i"])
     return {"f": f, "s": s, "cross": cross, "box": box, "tri": tri, "line": line}
 
+def trend_entry(k, d, ind=None):
+    """Bias ki taraf entry: price EMA 21 tak pullback kare, phir band candle wapas trend ki taraf nikle.
+    d: +1 BUY bias, -1 SELL bias. Sirf aakhri band candle dekhta hai."""
+    n = len(k) - 1
+    if n < 60: return None
+    r = ind or read(k); f, s = r["f"], r["s"]; a = atr(k); m = lambda j, i: k[j][i] * d
+    hi = lambda j: k[j][2] if d > 0 else -k[j][3]
+    lo = lambda j: k[j][3] if d > 0 else -k[j][2]
+    if not ((f[n] - s[n]) * d > 0 and (s[n] - s[n - 3]) * d > 0): return None              # 9/21 bhi usi taraf
+    if not (m(n, 4) > m(n, 1) and m(n, 4) > f[n] * d and m(n, 4) > hi(n - 1)): return None    # wapas mudne wali candle
+    back = [j for j in range(n - 4, n) if lo(j) <= s[j] * d + .15 * a]
+    if not back or any(m(j, 4) < s[j] * d - a for j in range(n - 4, n)): return None         # EMA 21 chhua, par toota nahi
+    if any(m(j, 4) > f[j] * d and m(j, 4) > hi(j - 1) and m(j, 4) > m(j, 1) for j in range(back[-1] + 1, n)): return None   # pehle hi nikal chuka
+    return {"i": n, "d": d, "kind": "trend", "since": n - back[-1], "pb": n - back[0], "leg": 0, "y": hi(n - 1) * d}
+
 def top_close(c, y, d):
     return (c - y) * d > 0
 

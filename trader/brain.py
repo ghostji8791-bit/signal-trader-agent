@@ -49,7 +49,8 @@ def log(msg):
 START_RULES = {"bias:counter": "skip", "rej:big": "skip", "time:night": "skip", "kind:tri": "skip"}   # pichhli research se
 CFG = {"riskPct": 1.0, "rr": 2.0, "slMult": 1.0, "be": True, "takerPct": 0.05, "gst": 18.0, "slipPct": 0.01,
        "maxCostR": 0.35, "maxSame": 2, "dayStopR": 4.0, "coolN": 3, "coolMin": 60, "sound": True, "motion": True,
-       "own": True, "tf5": True, "tf15": True, "tf60": True}      # own: app khud 9/21 EMA ke signal nikale
+       "own": True, "tf5": True, "tf15": True, "tf60": True,
+       "auto": True, "trendOnly": True, "trendTr": True}          # khud paper trade; sirf bias ki taraf; trend + pullback wali entry      # own: app khud 9/21 EMA ke signal nikale
 CFG_LIM = {"riskPct": (0.1, 3), "rr": (1, 5), "slMult": (0.5, 3), "takerPct": (0, 0.5), "gst": (0, 30), "slipPct": (0, 0.2),
            "maxCostR": (0.05, 2), "maxSame": (1, 10), "dayStopR": (1, 20), "coolN": (2, 10), "coolMin": (0, 480)}
 DEFAULT_STATE = {
@@ -64,7 +65,7 @@ DEFAULT_STATE = {
     "learnLog": [], "thoughts": [], "done": [],
     "bias": {}, "lastPrice": {},
     "fc": [], "fcStat": {},   # future candles: andaza aur uska record
-    "live": {},
+    "live": {}, "draw": {},
     "tg": {"token": None, "chatId": None},
     "sent": {}, "lastReport": None, "extCmd": None,
 }
@@ -177,7 +178,7 @@ TAG_NAME = {
     "bias:none": "bias pata nahi", "rej:big": "badi ulti wick (50%+)", "rej:mid": "beech ki wick", "rej:small": "chhoti wick",
     "time:night": "raat 2:30-5:30", "time:asia": "subah (Asia)", "time:london": "London session", "time:newyork": "New York session",
     "m15:with": "15m bhi saath", "m15:against": "15m ulta (pullback)", "m15:flat": "15m range",
-    "kind:box": "BUY/SELL box", "kind:tri": "triangle signal", "tf:5": "5m ka signal", "tf:15": "15m ka signal", "tf:60": "1H ka signal",
+    "kind:box": "BUY/SELL box", "kind:tri": "triangle signal", "kind:trend": "trend + pullback", "mark:near": "aapki line entry ke paas", "mark:clear": "aapki lines se raasta saaf", "tf:5": "5m ka signal", "tf:15": "15m ka signal", "tf:60": "1H ka signal",
     "pb:1": "1 candle ka pullback", "pb:2": "2+ candle ka pullback", "leg:long": "cross se pehle lamba trend", "leg:short": "cross se pehle chhota trend",
 }
 def tname(t):
@@ -202,11 +203,23 @@ def expect(tags):
     v = [(S["tags"][t]["R"] / (S["tags"][t]["n"] + 15), S["tags"][t]["n"]) for t in tags if S["tags"].get(t) and not t.startswith("side:")]
     return (round(sum(x for x, _ in v) / len(v), 2), max(n for _, n in v)) if v else (0.0, 0)
 
+def levels(pair, t):
+    """Aapki chart marking se price level: line, zone, trend line (us waqt ki jagah)."""
+    out = []
+    for d in S["draw"].get(pair, []):
+        p, ty = d["p"], d["type"]
+        if ty == "hline": out.append(p[0]["v"])
+        elif ty == "rect" and min(p[0]["t"], p[1]["t"]) <= t: out += [p[0]["v"], p[1]["v"]]
+        elif ty in ("trend", "ray") and p[0]["t"] != p[1]["t"]:
+            a, z = sorted(p, key=lambda q: q["t"])
+            if a["t"] <= t and (t <= z["t"] or (ty == "ray" and p[1]["t"] > p[0]["t"])): out.append(a["v"] + (z["v"] - a["v"]) * (t - a["t"]) / (z["t"] - a["t"]))
+    return out
+
 def decide(sig):
     tags, b = tags_for(sig)
     c, st, no, size = S["cfg"], [], [], 1.0
     def step(k, v, ok): st.append({"k": k, "v": v, "ok": ok})
-    if sig.get("info"): step("Signal", sig["info"], "yes" if sig["kind"] == "box" else "half")
+    if sig.get("info"): step("Signal", sig["info"], "half" if sig["kind"] == "tri" else "yes")
     # 1. bada trend
     if b:
         al = "bias:aligned" in tags; ct = "bias:counter" in tags
@@ -216,6 +229,17 @@ def decide(sig):
         if "bias:mixed" in tags or m < 0: size = 0.5
     else:
         step("Bada trend", "data nahi mila, aadha size", "half"); size = 0.5
+    side = b["final"].split(" ")[0] if b else None
+    if c["trendOnly"]:
+        if side != sig["side"]:
+            no.append(f"bias {'abhi nahi bana' if not b else 'saaf nahi' if side == 'MIXED' else side + ' ka hai'}"); step("Bias ki taraf?", "nahi, isliye ye trade nahi", "no")
+        else: step("Bias ki taraf?", f"haan, bias {b['final']} hai", "yes")
+    lv = levels(sig["pair"], sig["t"])
+    if lv:
+        g = 1 if sig["side"] == "BUY" else -1; rk = abs(sig["entry"] - sig["sl"]); near = [v for v in lv if 0 < (v - sig["entry"]) * g < rk]
+        tags.append("mark:near" if near else "mark:clear")
+        step("Aapki marking", f"{near[0]:.6g} par aapki line raaste me hai, aadha size" if near else "raaste me koi line nahi", "half" if near else "yes")
+        if near: size = 0.5
     # 2. signal candle
     opp = (sig.get("shape") or {}).get("oppPct")
     if opp is not None: step("Signal candle ki ulti wick", f"{round(opp)}%", "yes" if opp < 30 else "half" if opp < 50 else "no")
@@ -242,6 +266,7 @@ def decide(sig):
         no.append(f"lagataar {c['coolN']} loss ke baad aaram"); step("Loss ke baad aaram", f"{int(c['coolMin'] - (now() - last[-1]['closedAt']) / 60)} minute baaki", "no")
     ex, n = expect(tags)
     step("Mera record kya kehta hai", f"aise trade ka ausat {ex:+.2f}R ({n} trade)" if n >= 5 else "abhi data kam hai", "half" if n < 5 else "yes" if ex > 0 else "no")
+    if not c["auto"]: no.append("khud paper trade band hai (aapne band kiya)")
     if no: return False, 0, tags, b, "; ".join(no), st
     if good and size >= 1 and ex > 0: size = 1.5
     why = "bada trend saath hai" if "bias:aligned" in tags else "trend saaf nahi, isliye aadha size"
@@ -270,7 +295,7 @@ def on_signal(sig, src="signal"):
         tr = make_trade(sig, take, size, tags, why, src)
         S["trades"].append(tr)
         if not take and sig.get("kind") == "tri": save(); return       # triangle bahut aate hain: chupchap record, message nahi
-        nm = f"{sig['pair']} {sig['side']}" + (f" ({market.TF[sig['tf']][0]})" if sig.get("tf") else "")
+        nm = f"{sig['pair']} {sig['side']}" + (f" ({market.TF[sig['tf']][0]}{', trend' if sig['kind'] == 'trend' else ''})" if sig.get("tf") else "")
         think("signal", nm, ("LO: " if take else "MAT LO: ") + why, "yes" if take else "no", sig["pair"], steps)
         save()
     f = lambda x: float(f"{x:.6g}")
@@ -280,7 +305,7 @@ def on_signal(sig, src="signal"):
     else:
         msg = f"🧠 TRADER KI RAAY: {nm} → ⛔ MAT LO\n{why}\n(Main chupchap dekhunga ki skip karna sahi tha ya nahi.)"
     log(msg.replace("\n", " | ")); tg(msg)
-    if take: live.propose(tr, sig.get("price") if src != "signal" else S["lastPrice"].get(sig["pair"]) or sig.get("price"))
+    if take and live.kind_ok(tr.get("kind")): live.propose(tr, sig.get("price") if src != "signal" else S["lastPrice"].get(sig["pair"]) or sig.get("price"))
 
 def _hit(buy, h, l, sl, tp):
     if (l <= sl if buy else h >= sl): return "SL"        # dono chhue to SL maano (bura wala)
@@ -649,10 +674,14 @@ def own_scan():
             d.update(done=cur, ok=now()); CONN["own"] = now()
             on_bars(p, [x[:5] for x in band] + [[cur, band[-1][4]] + [band[-1][4]] * 3], "auto" + tf)
             r = indicator.read(band); n = len(band) - 1
-            for sg in r["box"] + r["tri"]:
-                if sg["i"] != n: continue
+            sigs = [g for g in r["box"] + r["tri"] if g["i"] == n]
+            bi = bias_of(p); bd = {"BUY": 1, "SELL": -1}.get((bi or {}).get("final"), 0)       # sirf saaf bias, "halka" nahi
+            if c["trendTr"] and tf != "5" and bd and not any(g["kind"] == "box" and g["d"] == bd for g in sigs):
+                g = indicator.trend_entry(band, bd, r)
+                if g and not any(t["pair"] == p and t.get("kind") == "trend" and t.get("tf") == tf and cur - t["t"] < 8 * sec for t in S["trades"]): sigs.append(g)
+            for sg in sigs:
                 nm = "Green" if sg["d"] > 0 else "Red"
-                info = f"{market.TF[tf][0]} par {nm} X ke {sg['since']} candle baad, {sg['pb']} candle ka pullback toota" if sg["kind"] == "box" else f"{market.TF[tf][0]} par triangle: EMA 9 chhukar {sg['since']} candle me wapas"
+                info = f"{market.TF[tf][0]} par price EMA 21 tak aaya aur wapas {'upar' if sg['d'] > 0 else 'neeche'} close hua" if sg["kind"] == "trend" else f"{market.TF[tf][0]} par {nm} X ke {sg['since']} candle baad, {sg['pb']} candle ka pullback toota" if sg["kind"] == "box" else f"{market.TF[tf][0]} par triangle: EMA 9 chhukar {sg['since']} candle me wapas"
                 x = indicator.plan(band, sg, c["rr"])
                 on_signal({**x, **{q: sg[q] for q in ("kind", "pb", "leg")}, "pair": p, "tf": tf, "res": sec, "maxSec": sec * 96, "info": info, "price": band[-1][4], "key": f"{p}|{x['side']}|{x['t']}|{tf}|{sg['kind']}"}, "auto" + tf)
             return
@@ -676,8 +705,8 @@ def feed():
             if due("px", 7) and now() - UI["seen"] < 120:
                 ps = pairs(); n += 1
                 if ps: market.klines(ps[n % len(ps)], "1", 60, ttl=20)
-            if due("bias", 45):
-                old = [p for p in pairs() if now() - S["bias"].get(p, {}).get("t", 0) / 1000 > 1500]
+            if due("bias", 30):
+                old = [p for p in pairs() if now() - S["bias"].get(p, {}).get("t", 0) / 1000 > 900]
                 if old:
                     x = market.bias(old[int(now()) % len(old)])
                     if x: put_bias({x["pair"]: x})
@@ -798,18 +827,33 @@ def app_state():
             "update": os.path.exists(os.path.join(DATA, "update_ready.txt")),
         }
 
-def app_chart(pair, tf):
-    k, src = market.klines(pair, tf, 500, ttl=4)
+def app_chart(pair, tf, bars=500):
+    k, src = market.history(pair, tf, min(3000, max(500, bars)))
     b = S["bias"].get(pair) or {}
     with LOCK: tr = [slim(t) for t in S["trades"] if t["pair"] == pair and t["status"] in ("OPEN", "PENDING", "CLOSED") and (t["taken"] or now() - t["t"] < 86400)][-60:]
     ind = None
     if len(k) > 60:
-        r = indicator.read(k[:-1]); q = max(0, len(k) - 260); t = lambda i: k[i][0]
+        r = indicator.read(k[:-1]); q = 0; t = lambda i: k[i][0]
         ff, ss = (e + [e[-1] + (k[-1][4] - e[-1]) * 2 / (n + 1)] for e, n in ((r["f"], 9), (r["s"], 21)))
         ind = {"f": ff[q:], "s": ss[q:], "x": [[t(i), d] for i, d in r["cross"] if i >= q], "box": [[t(g["i"]), g["d"]] for g in r["box"] if g["i"] >= q],
                "tri": [[t(g["i"]), g["d"]] for g in r["tri"] if g["i"] >= q], "line": [[t(a), t(z), y, d] for a, z, y, d in r["line"] if z >= q]}
-    return {"pair": pair, "tf": tf, "src": src, "step": market.TF[tf][1], "k": [x[:5] for x in k[-260:]], "ind": ind, "fc": make_fc(pair, tf, k) if len(k) > 100 else None,
+    return {"pair": pair, "tf": tf, "src": src, "step": market.TF[tf][1], "k": [x[:5] for x in k], "ind": ind, "fc": make_fc(pair, tf, k[-500:]) if len(k) > 100 else None,
             "pdh": (b.get("d") or {}).get("pdh"), "pdl": (b.get("d") or {}).get("pdl"), "trades": tr}
+
+SHAPE = {"trend": 2, "ray": 2, "hline": 1, "vline": 1, "chan": 3, "rect": 2, "fib": 2, "long": 3, "short": 3, "text": 1, "brush": 400}
+def set_draw(pair, items):
+    """Chart ki marking PC par save hoti hai: app band karke kholo to bhi wahi rahegi."""
+    out = []
+    for d in items[:300]:
+        ty = d.get("type"); p = [{"t": int(float(q["t"])), "v": float(q["v"])} for q in d.get("p", [])[:400]]
+        if ty not in SHAPE or not p or (ty != "brush" and len(p) != SHAPE[ty]) or not all(math.isfinite(q["v"]) for q in p): continue
+        c = str(d.get("c", ""))
+        out.append({"id": str(d.get("id", ""))[:12], "type": ty, "p": p, "c": c if len(c) == 7 and c[0] == "#" and all(z in "0123456789abcdefABCDEF" for z in c[1:]) else "#2f7bff", "w": min(3, max(1, int(d.get("w") or 2))), **({"txt": str(d.get("txt", ""))[:120]} if ty == "text" else {})})
+    with LOCK:
+        if out: S["draw"][pair] = out
+        else: S["draw"].pop(pair, None)
+        save()
+    return {"n": len(out)}
 
 def set_cfg(d):
     for k, v in d.items():
@@ -830,6 +874,7 @@ def app_post(path, d):
             amt = float(d.get("start") or 10000)
             if not 100 <= amt <= 1e8: raise ValueError("Balance 100 se 10 crore ke beech rakho")
             S["acct"].update(bal=amt, start=amt, since=now()); S["curve"] = [[now(), amt]]
+    elif path == "draw": return set_draw(str(d["pair"])[:24], d["items"])
     elif path == "cfg": set_cfg(d)
     elif path == "rule":
         t, v = d["tag"], d["v"]
@@ -914,7 +959,8 @@ class H(BaseHTTPRequestHandler):
             if u.path.startswith("/api/"):
                 if who != "app": return self._send({"error": "App ki window se kholo"}, 403)
                 if u.path == "/api/state": return self._send(app_state())
-                if u.path == "/api/chart": return self._send(app_chart(q["pair"], q["tf"] if q.get("tf") in market.TF else "5"))
+                if u.path == "/api/chart": return self._send(app_chart(q["pair"], q["tf"] if q.get("tf") in market.TF else "5", int(q.get("bars") or 500)))
+                if u.path == "/api/draw": return self._send({"items": S["draw"].get(q["pair"], [])})
                 if u.path == "/api/trades":
                     with LOCK: return self._send({"trades": [slim(t) for t in S["trades"] if t["status"] != "GAP"][-400:][::-1]})
             self._send({"error": "?"}, 404)

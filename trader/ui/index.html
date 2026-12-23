@@ -27,12 +27,13 @@
       <div id="pairs"></div>
     </section>
     <section id="mid">
-      <div id="chead"><b id="cpair">–</b><span id="cprice" class="num">–</span><div id="tfs"></div><button id="indb" title="EMA 9, EMA 21, X, box aur triangle dikhao ya chhupao">9/21</button><div id="fcbox"></div></div>
-      <div id="cwrap"><canvas id="chart"></canvas><div id="ctip" hidden></div><div id="cempty" hidden></div></div>
+      <div id="chead"><b id="cpair">–</b><span id="cprice" class="num">–</span><div id="tfs"></div><div class="bt"><button id="indb" title="EMA 9, EMA 21, X, box aur triangle dikhao ya chhupao">9/21</button><button id="fcb" title="Future candles dikhao ya chhupao">Andaza</button><button id="cbig" title="Chart ko poori jagah do">Bada karo</button></div><div id="fcbox"></div></div>
+      <div id="cwrap"><div id="tools" role="toolbar" aria-label="Drawing tools"></div><div id="cbox"><canvas id="chart"></canvas><div id="cleg" class="num"></div><div id="dbar" hidden></div><div id="czoom"><button id="czo" title="Chhota (zoom out)">−</button><button id="czi" title="Bada (zoom in)">+</button><button id="crs" title="Chart wapas pehle jaisa">Reset</button><button id="cnow" title="Abhi ki candle par jao" hidden>Abhi par jao</button></div><button id="cauto" title="Price apne aap fit ho">Auto</button></div><input id="dtext" hidden maxlength="120" placeholder="Likho, phir Enter"><div id="cempty" hidden></div></div>
       <div id="open"></div>
     </section>
     <section id="right">
       <div id="perm"></div>
+      <div id="auto"></div>
       <div id="soch"><h2>Soch <canvas id="wave" width="120" height="28"></canvas></h2><div id="now"></div><div id="past"></div></div>
       <form id="ticket" autocomplete="off">
         <div class="side"><button type="button" data-s="BUY" class="on">BUY</button><button type="button" data-s="SELL">SELL</button></div>
@@ -62,4 +63,5 @@
 </div>
 <div id="toast" role="status" aria-live="polite"></div>
 <script src="/ui/app.js?v=%%V%%"></script>
+<script src="/ui/chart.js?v=%%V%%"></script>
 </body></html>

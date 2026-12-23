@@ -601,7 +601,7 @@ def push_github(path, text):
     try:
         import base64
         tok = open(tf, encoding="utf-8").read().strip()
-        url = f"https://api.github.com/repos/ghostji8791-bit/signal-trader-agent/contents/{path}?ref=reports"
+        url = f"{GH_URL}/repos/ghostji8791-bit/signal-trader-agent/contents/{path}?ref=reports"
         h = {"Authorization": f"Bearer {tok}", "Accept": "application/vnd.github+json", "User-Agent": "signal-trader"}
         sha = None
         try:
@@ -613,10 +613,27 @@ def push_github(path, text):
             body["sha"] = sha
         req = urllib.request.Request(url.split("?")[0], data=json.dumps(body).encode(), headers=h, method="PUT")
         urllib.request.urlopen(req, timeout=20).read()
-        return True
+        gh_state("ok"); return True
     except Exception as e:
         log(f"GitHub report error: {e}")
+        c = getattr(e, "code", 0)
+        gh_state("Token galat hai, adhoora copy hua ya khatam ho gaya. Naya token banao." if c == 401 else
+                 "Token me 'Contents: Read and write' nahi hai, ya repo signal-trader-agent chuna nahi gaya." if c in (403, 404) else
+                 f"Internet ya GitHub ki dikkat ({e}).")
         return False
+
+GH_URL, GH_T = "https://api.github.com", {"t": 0}
+def gh_state(s):
+    """Report GitHub par gayi ya nahi: haal badle tabhi Telegram par batao, baar baar nahi."""
+    if S["sent"].get("gh") == s: return
+    S["sent"]["gh"] = s; save()
+    tg("✅ GitHub par report pahunch gayi. Ab har ghante report Claude chat me bhi aayegi." if s == "ok" else
+       f"⚠️ GitHub par report nahi gayi.\nWajah: {s}\nTheek karte hi main khud 3 minute me dobara try karunga.")
+
+def gh_retry():
+    """Token hai par pichhli baar report nahi gayi: har 3 minute me khud dobara."""
+    if S["sent"].get("gh") != "ok" and now() - GH_T["t"] >= 180 and os.path.exists(os.path.join(DATA, "github_token.txt")):
+        GH_T["t"] = now(); push_github("reports/latest.md", hourly_report())
 
 def scheduler():
     while True:
@@ -633,6 +650,7 @@ def scheduler():
                 S["lastHourly"] = {"t": now(), "text": txt}
                 tg(txt)
                 push_github("reports/latest.md", txt)
+            gh_retry()
             if d.hour == 21 and S["sent"].get("report") != day:
                 txt = evening_report()
                 S["lastReport"] = {"t": now(), "text": txt}
@@ -990,9 +1008,7 @@ class H(BaseHTTPRequestHandler):
             elif typ == "ghtoken":
                 tok = (ev.get("token") or "").strip()
                 open(os.path.join(DATA, "github_token.txt"), "w", encoding="utf-8").write(tok)
-                ok = push_github("reports/latest.md", hourly_report())
-                tg("✅ GitHub token save ho gaya. Ab har ghante report Claude chat me bhi jayegi." if ok
-                   else "⚠️ Token save hua, lekin GitHub par report nahi gayi. Token me 'Contents: Read and write' permission aur repo signal-trader-agent select hai, check karo.")
+                S["sent"].pop("gh", None); push_github("reports/latest.md", hourly_report())
             elif typ == "bars":
                 CONN["bars"] = now(); bs = ev.get("bars") or []
                 if len(bs) > 2 and bs[-1][0] - bs[-2][0] == 300: market.add_ext(ev["pair"], bs)

@@ -108,6 +108,18 @@ market.klines=keep; B.now=rn; B.S["cfg"]["own"]=False
 s,j=req("/api/chart?pair=BTCUSD&tf=5"); I=j["ind"]; ok("chart par EMA, X, box, triangle", len(I["f"])==len(j["k"]) and I["x"] and I["box"] and I["tri"])
 s,j=req("/api/draw",{"pair":"BTCUSD","items":[{"id":"a","type":"hline","p":[{"t":5,"v":48000}],"c":"#089981","w":2},{"id":"b","type":"trend","p":[{"t":5,"v":1}]},{"type":"<script>","p":[{"t":1,"v":1}]}]}); ok("marking save, galat wali chhodi", j["r"]["n"]==1 and req("/api/draw?pair=BTCUSD")[1]["items"][0]["p"][0]["v"]==48000 and "48000" in open(B.STATE_F,encoding="utf-8").read())
 s,j=req("/api/chart?pair=BTCUSD&tf=5&bars=1000"); k=[x[0] for x in j["k"]]; ok(f"purani history {len(k)}", len(k)>=990 and all(b-a==300 for a,b in zip(k,k[1:])) and len(j["ind"]["f"])==len(k))
+# --- report GitHub par: nakli GitHub, pehle 403 phir theek
+import http.server as HS
+GC={"code":403,"put":[]}
+class GHH(HS.BaseHTTPRequestHandler):
+    def log_message(s,*a): pass
+    def _r(s,c,o): d=json.dumps(o).encode(); s.send_response(c); s.send_header("Content-Length",str(len(d))); s.end_headers(); s.wfile.write(d)
+    def do_GET(s): s._r(200,{"sha":"abc"})
+    def do_PUT(s): d=json.loads(s.rfile.read(int(s.headers["Content-Length"]))); GC["put"].append((s.headers["Authorization"],d["branch"],d["sha"])); s._r(GC["code"],{})
+gs=HS.ThreadingHTTPServer(("127.0.0.1",0),GHH); threading.Thread(target=gs.serve_forever,daemon=True).start(); B.GH_URL=f"http://127.0.0.1:{gs.server_port}"
+m0=len(msgs); req("/ev",{"type":"ghtoken","token":"github_pat_x"},tok=False); ok("token kamzor: wajah batayi", any("Contents" in m for m in msgs[m0:]))
+m0=len(msgs); B.push_github("reports/latest.md","x"); ok("wahi galti dobara nahi batayi", not any("GitHub" in m for m in msgs[m0:]))
+GC["code"]=200; B.GH_T["t"]=0; B.gh_retry(); ok("theek hote hi report gayi", B.S["sent"]["gh"]=="ok" and any("✅ GitHub" in m for m in msgs[m0:]) and GC["put"][-1]==("Bearer github_pat_x","reports","abc"))
 if os.name=="nt":
     raw=open(live.keyfile()).read(); ok("Windows tijori: key band hai aur khulti hai",'"dpapi"' in raw and B.live.vault.load(live.keyfile())["secret"]=="sekret")
     import run, app; ok("Edge ya Chrome mila: "+str(app.browser()),bool(app.browser()))

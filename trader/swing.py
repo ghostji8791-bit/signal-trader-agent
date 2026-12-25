@@ -13,6 +13,10 @@ NAME = {"day5": "5m din ka breakout", "swing": "4H trend breakout", "box1": "1H 
 TF_ = {"day5": "5", "swing": "240", "box1": "60"}
 SEEN, PLAN, PLAN5 = {}, {}, {}            # (pair, kind) -> {done, try, look}; pair -> {hi, lo, t}
 
+def real_days(p, day):
+    """Gold me Sat / Sunday ki candle asli bazaar ki nahi: hata do."""
+    return [x for x in day if (x[0] // 86400 + 3) % 7 < 5] if market.sym(p).startswith("XAU") else day
+
 def ok_pair(p): return market.sym(p).startswith(COINS)
 
 def atrs(k, n):
@@ -52,7 +56,8 @@ def score(k, a, d, pull):
 def levels5(k, day):
     """Aaj ke 5m level: din ka open + / - kal ki range ka aadha."""
     d0 = k[-1][0] // 86400 * 86400; op = next((x[1] for x in k if x[0] == d0), None); y = [x for x in day if x[0] < d0]
-    if op is None or len(y) < 60 or y[-1][0] != d0 - 86400: return None
+    mon = (d0 // 86400 + 3) % 7 == 0 and len(y) and y[-1][0] == d0 - 3 * 86400          # gold: Monday ka "kal" Friday hai
+    if op is None or len(y) < 60 or not (y[-1][0] == d0 - 86400 or mon): return None
     r = y[-1][2] - y[-1][3]
     return {"hi": op + .5 * r, "lo": op - .5 * r, "half": .5 * r, "comp": r / atrs(y, 14)[-1], "pull": day_pull(y), "d0": d0}
 
@@ -64,7 +69,7 @@ def signal5(k, a, L):
     if not d: return 0, []
     sod, wd, sz = x[0] % 86400, (x[0] // 86400 + 3) % 7, (x[2] - x[3]) / a[-1]
     return d, [("1D trend isi taraf", (1 if L["pull"] > 0 else -1) == d, "haan" if (1 if L["pull"] > 0 else -1) == d else "nahi, ulta hai"), ("Sat / Sunday nahi", wd < 5, "haan" if wd < 5 else "aaj weekend hai, chaal kamzor"),
-               ("Subah 5:30 se raat 9:30 ke beech", sod < 57600, "haan" if sod < 57600 else "din ka aakhri hissa, chaal kamzor"), ("Kal ka din bahut bada nahi", L["comp"] <= 1.2, f"kal ki range aam din ka {L['comp']:.1f} guna (1.2 tak theek)"),
+               ("Subah 5:30 se raat 9:30 ke beech", sod < 57600, "haan" if sod < 57600 else "din ka aakhri hissa, chaal kamzor"), ("Kal ka din aam tha", .25 <= L["comp"] <= 1.2, f"kal ki range aam din ka {L['comp']:.1f} guna (0.25 se 1.2 tak theek)"),
                ("Signal candle me dum", sz >= 1.1, f"aam candle ka {sz:.1f} guna (1.1+ chahiye)")]
 
 def step(tr, b, atr, ev, closed=True, er=0, er0=0):
@@ -142,7 +147,7 @@ def run(pair, kind, k, cur, day=None, late=0, px=None):
             real = all(q[1] for q in ck) if ck else sum(1 for q in score(k, a, d, pull) if q[1]) >= S["cfg"]["minScore"]; ck = ck or score(k, a, d, pull)
             if free(real) and (real or not any(t["taken"] for t in live_)): new(pair, kind, d, last[0], entry, sl, why, size, mkt, ev, sec, ck)
         if kind == "day5":
-            L = levels5(k, day or []); PLAN5[pair] = {"hi": L["hi"], "lo": L["lo"], "dir": 1 if L["pull"] > 0 else -1, "d0": L["d0"], "ok": L["comp"] <= 1.2 and (L["d0"] // 86400 + 3) % 7 < 5, "done": any(t["taken"] and t["t"] >= L["d0"] for t in same)} if L else None
+            L = levels5(k, day or []); PLAN5[pair] = {"hi": L["hi"], "lo": L["lo"], "dir": 1 if L["pull"] > 0 else -1, "d0": L["d0"], "ok": .25 <= L["comp"] <= 1.2 and (L["d0"] // 86400 + 3) % 7 < 5, "done": any(t["taken"] and t["t"] >= L["d0"] for t in same)} if L else None
             d, ck = signal5(k, a, L); real = d and all(q[1] for q in ck)
             if d and S["cfg"]["day5"] and late < 600 and not any(t["taken"] == bool(real) and t["t"] >= L["d0"] for t in same):
                 e = px or last[4]; go(d, e, e - d * L["half"], f"5m candle aaj ke {'upar' if d > 0 else 'neeche'} wale level {L['hi' if d > 0 else 'lo']:.6g} ke {'upar' if d > 0 else 'neeche'} band hui", 1, True, ck)
@@ -181,7 +186,7 @@ def scan():
                 if done[-1][0] != cur - sec:
                     if late > 300: d["done"] = cur
                     return
-                day = [x[:5] for x in market.klines(p, "D", 400, ttl=min(1800, B.now() % 86400))[0] if x[0] + 86400 <= cur]
+                day = real_days(p, [x[:5] for x in market.klines(p, "D", 400, ttl=min(1800, B.now() % 86400))[0] if x[0] + 86400 <= cur])
                 d["done"] = cur; run(p, kind, done, cur, day, late, now_[-1][4] if now_ else None)
             if now_ and act:
                 ev = []; d["look"] = B.now()

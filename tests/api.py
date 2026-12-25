@@ -154,6 +154,8 @@ b5(206,207,204,204.5); b5(204.5,207,204,206.8); sc5(206.8); ok("din me ek hi tra
 while at5[0]<wd+86400: b5(210,211,209,211)
 sc5(211); ok("din khatam par exit, bina fees natija, fees alag likhi", t["exit"]=="DIN" and t["R"]==1.0 and t["net"]<1 and t["cost"]>0)
 B.S["cfg"].update(day5=False,fees=True); market.klines=kl
+mo=wd-2*86400; gd=[[mo-(120-i)*86400,99,105,95,100+i*.1,0] for i in range(120)]; gr=swing.real_days("XAUUSD",gd); Lg=swing.levels5([[mo+300*i,200,201,199,200] for i in range(3)],gr)
+ok("gold: Monday ka kal Friday hai, weekend candle nahi", len(gr)<len(gd) and len(swing.real_days("BTCUSD",gd))==120 and gr[-1][0]==mo-3*86400 and Lg["hi"]==205 and .25<=Lg["comp"]<=1.2)
 s,j=req("/api/state"); ok("app ko swing record mila", s==200 and j["swing"]["day5"]["n"]>=1); market.klines=keep3; B.now=rn3; B.pairs=pr; B.S["cfg"]["swing"]=False
 if os.name=="nt":
     raw=open(live.keyfile()).read(); ok("Windows tijori: key band hai aur khulti hai",'"dpapi"' in raw and B.live.vault.load(live.keyfile())["secret"]=="sekret")

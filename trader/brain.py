@@ -10,7 +10,7 @@ Desktop app: http://127.0.0.1:8765/app   (sirf isi PC se khulta hai)
 """
 import json, os, sys, time, threading, urllib.request, urllib.parse, datetime, traceback, secrets, shutil, mimetypes, math
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-import market, live, shark, indicator
+import market, live, shark, indicator, swing
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 BASE = os.environ.get("ST_BASE") or os.path.join(os.path.expanduser("~"), "Documents", "SignalTrader")
@@ -50,7 +50,7 @@ START_RULES = {"bias:counter": "skip", "rej:big": "skip", "time:night": "skip", 
 CFG = {"riskPct": 1.0, "rr": 2.0, "slMult": 1.0, "be": True, "takerPct": 0.05, "gst": 18.0, "slipPct": 0.01,
        "maxCostR": 0.35, "maxSame": 2, "dayStopR": 4.0, "coolN": 3, "coolMin": 60, "sound": True, "motion": True,
        "own": True, "tf5": True, "tf15": True, "tf60": True,
-       "auto": True, "trendOnly": True, "trendTr": True}          # khud paper trade; sirf bias ki taraf; trend + pullback wali entry      # own: app khud 9/21 EMA ke signal nikale
+       "auto": True, "trendOnly": True, "trendTr": True, "swing": True, "box1": True}          # khud paper trade; sirf bias ki taraf; trend + pullback wali entry      # own: app khud 9/21 EMA ke signal nikale
 CFG_LIM = {"riskPct": (0.1, 3), "rr": (1, 5), "slMult": (0.5, 3), "takerPct": (0, 0.5), "gst": (0, 30), "slipPct": (0, 0.2),
            "maxCostR": (0.05, 2), "maxSame": (1, 10), "dayStopR": (1, 20), "coolN": (2, 10), "coolMin": (0, 480)}
 DEFAULT_STATE = {
@@ -98,6 +98,8 @@ def load():
     s = fill(s)
     if not s["sent"].get("r3"):          # 4300 candle ki jaanch: triangle akela kaam ka nahi. Chupchap dekhte rahenge, saboot badla to rule hatega
         s["rules"].setdefault("kind:tri", "skip"); s["sent"]["r3"] = 1
+    if not s["sent"].get("r4"):          # BTC 2018-2026, 14,000+ box: 5m aur 15m fees ke baad har saal loss. Ab sirf record, trade nahi
+        s["rules"]["tf:5"] = s["rules"]["tf:15"] = "skip"; s["sent"]["r4"] = 1
     return s
 
 S = load()
@@ -160,7 +162,8 @@ def tags_for(sig):
         tags.append("rej:big" if opp >= 50 else "rej:mid" if opp >= 30 else "rej:small")
     if sig.get("kind"):
         tags += [f"kind:{sig['kind']}", f"tf:{sig['tf']}"]
-        if sig["kind"] == "box": tags += ["pb:1" if sig["pb"] == 1 else "pb:2", "leg:long" if sig["leg"] >= 12 else "leg:short"]
+        if sig["kind"] == "box" and "pb" in sig: tags += ["pb:1" if sig["pb"] == 1 else "pb:2", "leg:long" if sig["leg"] >= 12 else "leg:short"]
+    elif sig.get("res", 300) in (300, 900): tags.append("tf:5" if sig.get("res", 300) == 300 else "tf:15")     # TradingView chart wala signal
     h = ist(sig["t"])
     mins = h.hour * 60 + h.minute
     if 150 <= mins < 330:
@@ -386,15 +389,15 @@ def start_variants(tr):
 
 def close_trade(tr, t, px, why, ev):
     sg = 1 if tr["side"] == "BUY" else -1
-    gross = sg * (px - tr["entry"]) / tr["risk"]; cost = cost_R(tr["pair"], tr["entry"], px, tr["risk"])
+    gross = sg * (px - tr["entry"]) / tr["risk"]; cost = cost_R(tr["pair"], tr["entry"], px, tr["risk"]) + tr.get("fund", 0)
     R = round(gross - cost, 2)
     tr.update(status="CLOSED", closed=t, closedAt=now(), exit=why, exitPx=px, gross=round(gross, 2), cost=round(cost, 2), R=R)
     if tr["taken"]:
         tr["pnl"] = round(R * tr["riskAmt"], 2); S["acct"]["bal"] = round(S["acct"]["bal"] + tr["pnl"], 2)
         S["curve"] = (S["curve"] + [[now(), S["acct"]["bal"]]])[-3000:]
-        icon = {"TP": "🎯", "SL": "🛑", "BE": "🟰", "TIME": "⏰", "HATH": "✋"}.get(why, "•")
+        icon = {"TP": "🎯", "SL": "🛑", "BE": "🟰", "TIME": "⏰", "HATH": "✋", "TRAIL": "🎯", "PALTA": "🔄"}.get(why, "•")
         ev.append(f"{icon} PAPER: {tr['pair']} {tr['side']} {why} → {R:+}R fees kaat kar ({tr['pnl']:+} $) · Balance ${S['acct']['bal']}")
-        think("close", f"{tr['pair']} {tr['side']} band", f"{'Target' if why == 'TP' else 'SL' if why == 'SL' else 'Cost-to-cost' if why == 'BE' else 'Band'}: {R:+}R (fees {cost:.2f}R)", "yes" if R > 0 else "no", tr["pair"])
+        think("close", f"{tr['pair']} {tr['side']} band", f"{'Target' if why == 'TP' else 'SL' if why == 'SL' else 'Cost-to-cost' if why == 'BE' else 'Peeche chalta SL' if why == 'TRAIL' else 'Trend palta' if why == 'PALTA' else 'Band'}: {R:+}R (fees {cost:.2f}R)", "yes" if R > 0 else "no", tr["pair"])
     if tr["src"] != "app":
         for tag in tr["tags"]:
             s = S["tags"].setdefault(tag, {"n": 0, "w": 0, "R": 0.0, "s2": 0.0})
@@ -697,6 +700,7 @@ def own_scan():
             if c["trendTr"] and tf != "5" and bd and not any(g["kind"] == "box" and g["d"] == bd for g in sigs):
                 g = indicator.trend_entry(band, bd, r)
                 if g and not any(t["pair"] == p and t.get("kind") == "trend" and t.get("tf") == tf and cur - t["t"] < 8 * sec for t in S["trades"]): sigs.append(g)
+            if tf == "60" and c["box1"] and swing.ok_pair(p): sigs = [g for g in sigs if g["kind"] != "box"]       # 1H box ab swing.py sambhalta hai
             for sg in sigs:
                 nm = "Green" if sg["d"] > 0 else "Red"
                 info = f"{market.TF[tf][0]} par price EMA 21 tak aaya aur wapas {'upar' if sg['d'] > 0 else 'neeche'} close hua" if sg["kind"] == "trend" else f"{market.TF[tf][0]} par {nm} X ke {sg['since']} candle baad, {sg['pb']} candle ka pullback toota" if sg["kind"] == "box" else f"{market.TF[tf][0]} par triangle: EMA 9 chhukar {sg['since']} candle me wapas"
@@ -713,6 +717,7 @@ def feed():
         try:
             if not market.CONTRACTS and due("ct", 120) or due("ct6h", 21600): market.load_contracts()
             live.watch(); own_scan()
+            swing.scan()
             if live.API["c"] and (live.L()["on"] or now() - UI["seen"] < 60): live.refresh()
             if due("app", 15):
                 with LOCK: ps = {t["pair"]: min(x["lastT"] for x in S["trades"] if x["pair"] == t["pair"] and x["src"] == "app" and (x["status"] in ("PENDING", "OPEN") or x["track"]))
@@ -834,7 +839,7 @@ def app_state():
             "all": {"n": len(cl), "w": sum(1 for t in cl if t["R"] > 0), "R": round(sum(t["R"] for t in cl), 2), "pf": round(w / l, 2) if l else None, "fees": round(sum(t["cost"] for t in cl), 2)},
             "skip": {"n": len(sh), "saved": sum(1 for t in sh if t["R"] < 0), "missed": sum(1 for t in sh if t["R"] > 0), "R": round(sum(t["R"] for t in sh), 2)},
             "open": [{**slim(t), "u": upnl(t)} for t in ts if t["taken"] and t["status"] in ("PENDING", "OPEN")],
-            "pairs": [{"p": p, "bias": S["bias"].get(p), "px": (market.PRICE.get(p) or {}).get("p") or S["lastPrice"].get(p), "cost": round(cost_side(p) * 2, 3)} for p in pairs()],
+            "pairs": [{"p": p, "bias": S["bias"].get(p), "px": (market.PRICE.get(p) or {}).get("p") or S["lastPrice"].get(p), "cost": round(cost_side(p) * 2, 3), "sw": swing.PLAN.get(p)} for p in pairs()], "swing": swing.public(),
             "thoughts": S["thoughts"][-40:], "learn": S["learnLog"][-20:][::-1], "causes": [{"k": k, "n": n, "name": CAUSE[k][0], "txt": CAUSE[k][1]} for k, n in sorted(causes.items(), key=lambda x: -x[1])],
             "rules": [{"tag": t, "name": tname(t) if not t.startswith("pair:") else t[5:], "v": v, "by": "aap" if S["userRules"].get(t) else "agent", **{k: S["tags"].get(t, {}).get(k, 0) for k in ("n", "w", "R")}} for t, v in all_rules().items()],
             "tags": [{"tag": t, "name": tname(t), "n": s["n"], "w": s["w"], "avg": round(s["R"] / s["n"], 2), "se": round(stat(s)[1], 2), "rule": rule_of(t)} for t, s in S["tags"].items() if s["n"]],
@@ -856,7 +861,7 @@ def app_chart(pair, tf, bars=500):
         ind = {"f": ff[q:], "s": ss[q:], "x": [[t(i), d] for i, d in r["cross"] if i >= q], "box": [[t(g["i"]), g["d"]] for g in r["box"] if g["i"] >= q],
                "tri": [[t(g["i"]), g["d"]] for g in r["tri"] if g["i"] >= q], "line": [[t(a), t(z), y, d] for a, z, y, d in r["line"] if z >= q]}
     return {"pair": pair, "tf": tf, "src": src, "step": market.TF[tf][1], "k": [x[:5] for x in k], "ind": ind, "fc": make_fc(pair, tf, k[-500:]) if len(k) > 100 else None,
-            "pdh": (b.get("d") or {}).get("pdh"), "pdl": (b.get("d") or {}).get("pdl"), "trades": tr}
+            "don": swing.PLAN.get(pair) if tf == "240" else None, "pdh": (b.get("d") or {}).get("pdh"), "pdl": (b.get("d") or {}).get("pdl"), "trades": tr}
 
 SHAPE = {"trend": 2, "ray": 2, "hline": 1, "vline": 1, "chan": 3, "rect": 2, "fib": 2, "long": 3, "short": 3, "text": 1, "brush": 400}
 def set_draw(pair, items):
@@ -1026,7 +1031,7 @@ class H(BaseHTTPRequestHandler):
 def main():
     log(f"Signal Trader v{VERSION} chalu (port {PORT})")
     if not S["curve"]: S["curve"] = [[now(), S["acct"]["bal"]]]
-    live.init(sys.modules[__name__])
+    live.init(sys.modules[__name__]); swing.B = sys.modules[__name__]
     for f in (scheduler, feed): threading.Thread(target=f, daemon=True).start()
     ThreadingHTTPServer(("127.0.0.1", PORT), H).serve_forever()
 

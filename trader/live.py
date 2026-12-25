@@ -43,6 +43,7 @@ def disconnect():
 
 def kind_ok(kind):
     """Naya tareeka (trend + pullback) apna khud ka record banaye, tabhi asli paise ka card."""
+    if kind in ("swing", "box1"): return False          # SL peeche chalane wala asli order abhi nahi bana: sirf paper
     if kind != "trend": return True
     r = [t["R"] for t in B.S["trades"] if t["taken"] and t["status"] == "CLOSED" and t.get("kind") == "trend"]
     return len(r) >= L()["needPaper"] and sum(r) > 0

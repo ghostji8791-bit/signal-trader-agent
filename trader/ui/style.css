@@ -103,3 +103,5 @@ pre{white-space:pre-wrap;font:16px/1.5 Sofia;margin:0}
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition-duration:.01ms!important}}
 @media(max-height:780px) and (min-width:1021px){#perm:not(:empty){max-height:78%}#perm:has(.cd)~#ticket{display:none}.sonarbox{height:176px}#open{max-height:96px}}
 @media(max-height:850px){#tools{width:72px;flex-flow:row wrap;align-content:flex-start;justify-content:center;padding:3px 0}#tools button{width:32px;height:30px}#tools hr{width:54px}}
+
+.swp{grid-column:1/-1;font-size:14px;line-height:1.35;color:var(--mist);border-top:1px solid var(--reef);padding-top:8px;margin:0}

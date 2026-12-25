@@ -4,8 +4,8 @@ import tempfile; HERE=os.path.dirname(os.path.abspath(__file__)); BB=tempfile.mk
 os.environ.update(ST_BASE=BB,ST_PORT="8799",ST_SHARK_BASE="http://127.0.0.1:9911")
 os.makedirs(os.path.join(BB,"data")); json.dump({"acct":{"bal":15025,"start":10000},"trades":[{"taken":True,"status":"CLOSED"}],"tg":{"token":None},"bias":{}},open(os.path.join(BB,"data","state.json"),"w"))
 sys.path[:0]=[HERE,os.path.join(HERE,"..","trader")]
-import mock; mock.start(); import brain as B, live, shark, market; shark.LIMIT.n=9999
-msgs=[]; B.tg=lambda m:msgs.append(m) or True; B.S["cfg"].update(own=False,trendOnly=False)
+import mock; mock.start(); import brain as B, live, shark, market, swing; shark.LIMIT.n=9999
+msgs=[]; B.tg=lambda m:msgs.append(m) or True; B.S["cfg"].update(own=False,trendOnly=False,swing=False,box1=False); B.S["rules"].pop("tf:5",0); B.S["rules"].pop("tf:15",0)
 assert B.S["acct"]["bal"]==10000 and B.S["oldAcct"]["bal"]==15025 and os.path.exists(os.path.join(BB,"data","state_purana_v1.json"))
 threading.Thread(target=B.main,daemon=True).start(); time.sleep(1.5)
 def req(p,b=None,h={},tok=True,m=None):
@@ -120,6 +120,19 @@ gs=HS.ThreadingHTTPServer(("127.0.0.1",0),GHH); threading.Thread(target=gs.serve
 m0=len(msgs); req("/ev",{"type":"ghtoken","token":"github_pat_x"},tok=False); ok("token kamzor: wajah batayi", any("Contents" in m for m in msgs[m0:]))
 m0=len(msgs); B.push_github("reports/latest.md","x"); ok("wahi galti dobara nahi batayi", not any("GitHub" in m for m in msgs[m0:]))
 GC["code"]=200; B.GH_T["t"]=0; B.gh_retry(); ok("theek hote hi report gayi", B.S["sent"]["gh"]=="ok" and any("✅ GitHub" in m for m in msgs[m0:]) and GC["put"][-1]==("Bearer github_pat_x","reports","abc"))
+# --- 4H trend breakout: nakli candles, poora chakkar
+B.S["cfg"].update(auto=True,swing=True,own=False); keep3=market.klines; rn3=B.now; B.S["trades"].clear(); swing.SEEN.clear(); c4=int(time.time())//14400*14400
+flat=[[c4-(200-i)*14400,100+(i%2),102,99,100+(i%2),0] for i in range(200)]; sc=[]
+def kl(pair,tf,n,ttl=4,prio=False): return (sc,"Shark") if pair=="BTCUSD" and tf=="240" else ([],None)
+market.klines=kl; pr=B.pairs; B.pairs=lambda:["BTCUSD"]; at=[c4]
+def bar(o,h,l,c,run=None): sc.append([at[0],o,h,l,c,0]); at[0]+=14400
+def scan(p): sc.append([at[0],p,p,p,p,0]); swing.SEEN.clear(); B.now=lambda:at[0]+20; swing.scan(); sc.pop()
+sc+=flat; scan(100); ok("range me koi trade nahi", not B.S["trades"] and swing.PLAN["BTCUSD"]["hi"]==102)
+bar(101,106,100,105); scan(105); t=B.S["trades"][-1]; ok("4H breakout par BUY", t["side"]=="BUY" and t["status"]=="OPEN" and t["taken"] and t["tp"] is None and t["entry"]==105 and t["sl"]<97)
+s0=t["sl"]; bar(105,121,104,120); scan(120); ok("SL peeche chala", t["sl"]>s0+10 and t["status"]=="OPEN")
+scan(t["sl"]-1); ok("chalti candle me SL laga, profit bacha", t["status"]=="CLOSED" and t["exit"]=="TRAIL" and t["R"]>0 and any("peeche chalega" in m for m in msgs))
+sc[-1][4]=90; sc[-1][3]=89; scan(90); u=B.S["trades"][-1]; ok("ulta breakout par SELL", u is not t and u["side"]=="SELL"); ok("naye tareeke ka asli card nahi", not B.live.kind_ok("swing"))
+s,j=req("/api/state"); ok("app ko swing record mila", s==200 and j["swing"]["swing"]["n"]==1); market.klines=keep3; B.now=rn3; B.pairs=pr; B.S["cfg"]["swing"]=False
 if os.name=="nt":
     raw=open(live.keyfile()).read(); ok("Windows tijori: key band hai aur khulti hai",'"dpapi"' in raw and B.live.vault.load(live.keyfile())["secret"]=="sekret")
     import run, app; ok("Edge ya Chrome mila: "+str(app.browser()),bool(app.browser()))

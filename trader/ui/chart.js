@@ -97,7 +97,7 @@ function chart(dt, T) {
 function tline() {
   const o = []; if (!S) return o;
   for (const t of S.open.filter((t) => t.pair === pair).slice(0, 3)) o.push({ v: t.entry, n: `${t.side} entry`, c: C.foam }, { v: t.sl, n: t.tp == null && t.sl !== t.sl0 ? "SL (peeche chal raha)" : t.be ? "SL (entry par)" : "SL", c: TVC.dn }, ...(t.tp == null ? [] : [{ v: t.tp, n: "Target", c: TVC.up }]));
-  if (CH?.don && CH.tf === "240" && !o.length) o.push({ v: CH.don.hi, n: "BUY breakout", c: TVC.up }, { v: CH.don.lo, n: "SELL breakout", c: TVC.dn });
+  if (CH?.don && CH.tf === "240" && !o.length) { if (CH.don.dir >= 0) o.push({ v: CH.don.hi, n: "BUY breakout", c: TVC.up }); if (CH.don.dir <= 0) o.push({ v: CH.don.lo, n: "SELL breakout", c: TVC.dn }); }
   if (TK.on) { const a = +$("#tsl").value, b = +$("#ttp").value; if (a) o.push({ k: "sl", v: a, n: "SL kheencho", c: TVC.dn }); if (b) o.push({ k: "tp", v: b, n: "Target kheencho", c: TVC.up }); }
   return o;
 }

@@ -50,9 +50,9 @@ START_RULES = {"bias:counter": "skip", "rej:big": "skip", "time:night": "skip", 
 CFG = {"riskPct": 1.0, "rr": 2.0, "slMult": 1.0, "be": True, "takerPct": 0.05, "gst": 18.0, "slipPct": 0.01,
        "maxCostR": 0.35, "maxSame": 2, "dayStopR": 4.0, "coolN": 3, "coolMin": 60, "sound": True, "motion": True,
        "own": True, "tf5": True, "tf15": True, "tf60": True,
-       "auto": True, "trendOnly": True, "trendTr": True, "swing": True, "box1": True}          # khud paper trade; sirf bias ki taraf; trend + pullback wali entry      # own: app khud 9/21 EMA ke signal nikale
+       "auto": True, "trendOnly": True, "trendTr": True, "swing": True, "box1": True, "minScore": 4, "half12": False}          # khud paper trade; sirf bias ki taraf; trend + pullback wali entry      # own: app khud 9/21 EMA ke signal nikale
 CFG_LIM = {"riskPct": (0.1, 3), "rr": (1, 5), "slMult": (0.5, 3), "takerPct": (0, 0.5), "gst": (0, 30), "slipPct": (0, 0.2),
-           "maxCostR": (0.05, 2), "maxSame": (1, 10), "dayStopR": (1, 20), "coolN": (2, 10), "coolMin": (0, 480)}
+           "maxCostR": (0.05, 2), "maxSame": (1, 10), "dayStopR": (1, 20), "coolN": (2, 10), "coolMin": (0, 480), "minScore": (3, 5)}
 DEFAULT_STATE = {
     "engine": 2,
     "acct": {"bal": 10000.0, "start": 10000.0, "riskPct": 1.0, "since": None},
@@ -389,7 +389,7 @@ def start_variants(tr):
 
 def close_trade(tr, t, px, why, ev):
     sg = 1 if tr["side"] == "BUY" else -1
-    gross = sg * (px - tr["entry"]) / tr["risk"]; cost = cost_R(tr["pair"], tr["entry"], px, tr["risk"]) + tr.get("fund", 0)
+    gross = sg * (px - tr["entry"]) / tr["risk"]; gross = (gross + tr["half"]) / 2 if tr.get("half") else gross; cost = cost_R(tr["pair"], tr["entry"], px, tr["risk"]) + tr.get("fund", 0)
     R = round(gross - cost, 2)
     tr.update(status="CLOSED", closed=t, closedAt=now(), exit=why, exitPx=px, gross=round(gross, 2), cost=round(cost, 2), R=R)
     if tr["taken"]:

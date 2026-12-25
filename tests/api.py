@@ -123,16 +123,21 @@ GC["code"]=200; B.GH_T["t"]=0; B.gh_retry(); ok("theek hote hi report gayi", B.S
 # --- 4H trend breakout: nakli candles, poora chakkar
 B.S["cfg"].update(auto=True,swing=True,own=False); keep3=market.klines; rn3=B.now; B.S["trades"].clear(); swing.SEEN.clear(); c4=int(time.time())//14400*14400
 flat=[[c4-(200-i)*14400,100+(i%2),102,99,100+(i%2),0] for i in range(200)]; sc=[]
-def kl(pair,tf,n,ttl=4,prio=False): return (sc,"Shark") if pair=="BTCUSD" and tf=="240" else ([],None)
+dsg=[1]; dd=lambda:[[c4//86400*86400-(300-i)*86400,z,z+.4,z-.4,z+dsg[0]*.1,0] for i in range(300) for z in [100+dsg[0]*i*.3]]
+def kl(pair,tf,n,ttl=4,prio=False): return (sc,"Shark") if pair=="BTCUSD" and tf=="240" else (dd(),"Shark") if tf=="D" else ([],None)
 market.klines=kl; pr=B.pairs; B.pairs=lambda:["BTCUSD"]; at=[c4]
 def bar(o,h,l,c,run=None): sc.append([at[0],o,h,l,c,0]); at[0]+=14400
 def scan(p): sc.append([at[0],p,p,p,p,0]); swing.SEEN.clear(); B.now=lambda:at[0]+20; swing.scan(); sc.pop()
-sc+=flat; scan(100); ok("range me koi trade nahi", not B.S["trades"] and swing.PLAN["BTCUSD"]["hi"]==102)
-bar(101,106,100,105); scan(105); t=B.S["trades"][-1]; ok("4H breakout par BUY", t["side"]=="BUY" and t["status"]=="OPEN" and t["taken"] and t["tp"] is None and t["entry"]==105 and t["sl"]<97)
-s0=t["sl"]; bar(105,121,104,120); scan(120); ok("SL peeche chala", t["sl"]>s0+10 and t["status"]=="OPEN")
-scan(t["sl"]-1); ok("chalti candle me SL laga, profit bacha", t["status"]=="CLOSED" and t["exit"]=="TRAIL" and t["R"]>0 and any("peeche chalega" in m for m in msgs))
-sc[-1][4]=90; sc[-1][3]=89; scan(90); u=B.S["trades"][-1]; ok("ulta breakout par SELL", u is not t and u["side"]=="SELL"); ok("naye tareeke ka asli card nahi", not B.live.kind_ok("swing"))
-s,j=req("/api/state"); ok("app ko swing record mila", s==200 and j["swing"]["swing"]["n"]==1); market.klines=keep3; B.now=rn3; B.pairs=pr; B.S["cfg"]["swing"]=False
+sc+=flat; scan(100); ok("range me koi trade nahi", not B.S["trades"] and swing.PLAN["BTCUSD"]["hi"]==102 and swing.PLAN["BTCUSD"]["dir"]==1)
+bar(101,106,100,105); dsg[0]=-1; m0=len(msgs); scan(105); t=B.S["trades"][-1]; ok("1D trend ulta: bharosa kam, sirf record, bina message", not t["taken"] and t["pts"]<4 and "bharosa" in t["why"] and len(msgs)==m0)
+dsg[0]=1; B.S["trades"].clear(); scan(105); t=B.S["trades"][-1]; ok("4H breakout par bharose wala BUY", t["side"]=="BUY" and t["status"]=="OPEN" and t["taken"] and t["pts"]>=4 and t["tp"] is None and t["entry"]==105 and t["sl"]<97)
+s0=t["sl"]; bar(105,141,104,140); scan(140); ok("SL peeche chala", t["sl"]>s0+15 and t["status"]=="OPEN")
+scan(t["sl"]-1); ok("chalti candle me SL laga, profit bacha", t["status"]=="CLOSED" and t["exit"]=="TRAIL" and t["R"]>0 and any("Bharosa" in m for m in msgs))
+def tr0(): return {**B.make_trade({"pair":"BTCUSD","side":"BUY","t":0,"entry":100,"sl":90,"tp":None,"kind":"swing","tf":"240"},True,1,[],"x","swing"),"status":"OPEN","opened":0,"best":100}
+q=tr0(); e=[]; swing.step(q,[1,100,112,99,111],4,e,True,.1,.1); a1=q["sl"]; swing.step(q,[2,111,111,106,107],4,e,True,.1,.1); ok("mazboot ulti candle: cost to cost ya behtar", q["sl"]>=100 and q["be"])
+q=tr0(); B.S["cfg"]["half12"]=True; swing.step(q,[1,100,121,99,118],4,e,True,.1,.1); swing.step(q,[2,118,118,80,85],4,e,True,.1,.1); ok("aadha munafa 1:2 par", q["half"]==2 and q["status"]=="CLOSED" and 1<q["gross"]<2); B.S["cfg"]["half12"]=False
+ok("naye tareeke ka asli card nahi", not B.live.kind_ok("swing"))
+s,j=req("/api/state"); ok("app ko swing record mila", s==200 and j["swing"]["swing"]["n"]>=1); market.klines=keep3; B.now=rn3; B.pairs=pr; B.S["cfg"]["swing"]=False
 if os.name=="nt":
     raw=open(live.keyfile()).read(); ok("Windows tijori: key band hai aur khulti hai",'"dpapi"' in raw and B.live.vault.load(live.keyfile())["secret"]=="sekret")
     import run, app; ok("Edge ya Chrome mila: "+str(app.browser()),bool(app.browser()))

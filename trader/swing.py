@@ -1,15 +1,17 @@
 # -*- coding: utf-8 -*-
 """Bade time frame ka tareeka (paper trade), BTC ke 2018-2026 data par fees kaat kar jaancha hua.
 Entry: 4H breakout (55 candle) ya aapka 1H BUY/SELL box, aur bharose ka score 5 me se 4+. Kam score: sirf record.
-Exit candle padh kar: 1R ke baad mazboot ulti candle aaye to cost to cost; trend saaf ho to SL door, bazaar uljha ho to paas;
+day5 : 5m par "din ka breakout". Din ke open (5:30 subah IST) se kal ki range ka aadha door 5m close, 1D trend ki taraf. SL aadhi range,
+exit din khatam par. 5 sharten poori hon tabhi.
+4H / 1H ka exit candle padh kar: 1R ke baad mazboot ulti candle aaye to cost to cost; trend saaf ho to SL door, bazaar uljha ho to paas;
 chahe to uljhe bazaar me aadha munafa 1:2 par (setting). Zyada trade haarte hain (100 me kareeb 36 jeet), bade trend loss bharte hain."""
 import market, indicator
 B = None                       # brain (main se jodta hai)
 N, M = 55, 3.0
 COINS = ("BTC", "ETH", "SOL", "XRP", "BNB", "DOGE", "ADA", "LTC", "LINK", "BCH", "XAU")
-NAME = {"swing": "4H trend breakout", "box1": "1H box, bharose wala"}
-TF_ = {"swing": "240", "box1": "60"}
-SEEN, PLAN = {}, {}            # (pair, kind) -> {done, try, look}; pair -> {hi, lo, t}
+NAME = {"day5": "5m din ka breakout", "swing": "4H trend breakout", "box1": "1H box, bharose wala"}
+TF_ = {"day5": "5", "swing": "240", "box1": "60"}
+SEEN, PLAN, PLAN5 = {}, {}, {}            # (pair, kind) -> {done, try, look}; pair -> {hi, lo, t}
 
 def ok_pair(p): return market.sym(p).startswith(COINS)
 
@@ -47,6 +49,24 @@ def score(k, a, d, pull):
             ("Signal candle me dum", sz >= 1.1, f"aam candle ka {sz:.1f} guna (1.1+ chahiye)"), ("9 aur 21 EMA khule", sep >= .27, f"{sep:.2f} ATR (0.27+ chahiye)"),
             ("Bazaar me jaan", vol >= .85, f"chaal aam se {vol * 100:.0f}% (85%+ chahiye)")]
 
+def levels5(k, day):
+    """Aaj ke 5m level: din ka open + / - kal ki range ka aadha."""
+    d0 = k[-1][0] // 86400 * 86400; op = next((x[1] for x in k if x[0] == d0), None); y = [x for x in day if x[0] < d0]
+    if op is None or len(y) < 60 or y[-1][0] != d0 - 86400: return None
+    r = y[-1][2] - y[-1][3]
+    return {"hi": op + .5 * r, "lo": op - .5 * r, "half": .5 * r, "comp": r / atrs(y, 14)[-1], "pull": day_pull(y), "d0": d0}
+
+def signal5(k, a, L):
+    """Is 5m candle ne level toda? Wapas: taraf, sharten."""
+    x, p = k[-1], k[-2]
+    if not L or x[0] == L["d0"] or p[0] < L["d0"]: return 0, []
+    d = 1 if x[4] > L["hi"] and not p[4] > L["hi"] else -1 if x[4] < L["lo"] and not p[4] < L["lo"] else 0
+    if not d: return 0, []
+    sod, wd, sz = x[0] % 86400, (x[0] // 86400 + 3) % 7, (x[2] - x[3]) / a[-1]
+    return d, [("1D trend isi taraf", (1 if L["pull"] > 0 else -1) == d, "haan" if (1 if L["pull"] > 0 else -1) == d else "nahi, ulta hai"), ("Sat / Sunday nahi", wd < 5, "haan" if wd < 5 else "aaj weekend hai, chaal kamzor"),
+               ("Subah 5:30 se raat 9:30 ke beech", sod < 57600, "haan" if sod < 57600 else "din ka aakhri hissa, chaal kamzor"), ("Kal ka din bahut bada nahi", L["comp"] <= 1.2, f"kal ki range aam din ka {L['comp']:.1f} guna (1.2 tak theek)"),
+               ("Signal candle me dum", sz >= 1.1, f"aam candle ka {sz:.1f} guna (1.1+ chahiye)")]
+
 def step(tr, b, atr, ev, closed=True, er=0, er0=0):
     """Ek candle aage. closed=False: chalti candle, sirf entry aur SL dekho. er / er0: is aur pichhli candle tak chaal kitni seedhi."""
     t, o, h, l, c = b[:5]; buy = tr["side"] == "BUY"; s = 1 if buy else -1
@@ -65,6 +85,10 @@ def step(tr, b, atr, ev, closed=True, er=0, er0=0):
             end(tr, t, px, "SL" if s * (tr["sl"] - tr["sl0"]) <= 0 else "BE" if tr["sl"] == tr["entry"] else "TRAIL", ev)
         else:
             tr["mfe"] = round(max(tr["mfe"], s * ((h if buy else l) - tr["entry"]) / r), 2); tr["mae"] = round(max(tr["mae"], s * (tr["entry"] - (l if buy else h)) / r), 2)
+            if tr["kind"] == "day5":
+                if closed and t % 86400 >= 86100: end(tr, t, c, "DIN", ev)
+                if closed: tr["lastT"] = t
+                return
             if B.S["cfg"]["half12"] and not tr.get("half") and er0 < .2 and (h >= tp if buy else l <= tp):
                 tr["half"] = 2.0
                 if tr["taken"]: ev.append(f"📒 PAPER: {tr['pair']} {tr['side']} 1:2 pahuncha, bazaar uljha hai isliye aadha munafa le liya")
@@ -84,21 +108,21 @@ def end(tr, t, px, why, ev):
 
 def new(pair, kind, d, t, entry, sl, why, size, market_now, ev, tf_sec, checks=()):
     S, c = B.S, B.S["cfg"]; side = "BUY" if d > 0 else "SELL"; no = []; pts = sum(1 for q in checks if q[1])
-    if checks and pts < c["minScore"]: no.append(f"bharosa sirf {pts}/5: " + ", ".join(q[0] + " nahi" for q in checks if not q[1]))
-    same = [x for x in S["trades"] if x["src"] == "swing" and x["taken"] and x["status"] in ("PENDING", "OPEN") and x["side"] == side and market.sym(x["pair"]).startswith(COINS[:-1])]
+    if checks and pts < (len(checks) if kind == "day5" else c["minScore"]): no.append(f"bharosa sirf {pts}/5: " + ", ".join(q[0] + " nahi" for q in checks if not q[1]))
+    same = [x for x in S["trades"] if x["src"] == "swing" and x.get("kind") == kind and x["taken"] and x["status"] in ("PENDING", "OPEN") and x["side"] == side and market.sym(x["pair"]).startswith(COINS[:-1])]
     if not c["auto"]: no.append("khud paper trade band hai (aapne band kiya)")
     if market.sym(pair).startswith(COINS[:-1]) and len({x["pair"] for x in same} - {pair}) >= c["maxSame"]: no.append(f"pehle se {len(same)} crypto {side} chal rahe, sab saath girte hain")
     if B.rule_of("pair:" + pair) == "skip" and S["userRules"].get("pair:" + pair): no.append("ye pair aapne band kiya hai")
     cr = B.cost_R(pair, entry, sl, abs(entry - sl))
-    if cr > c["maxCostR"]: no.append(f"fees risk ka {cr * 100:.0f}%")
+    if c["fees"] and cr > c["maxCostR"]: no.append(f"fees risk ka {cr * 100:.0f}%")
     tr = B.make_trade({"pair": pair, "side": side, "t": t, "entry": entry, "sl": sl, "tp": None, "rr": 0, "within": 3, "res": tf_sec, "maxSec": 10 ** 9, "tf": TF_[kind], "kind": kind, "key": f"{pair}|{side}|{t}|{kind}"}, not no, size, [], why if not no else "; ".join(no), "swing")
     tr.update(useBe=False, best=entry)
     if market_now: tr.update(status="OPEN", opened=t + tf_sec, lastT=t)
     tr["pts"] = pts; S["trades"].append(tr); nm = f"{pair} {side} ({NAME[kind]})"
     B.think("signal", nm, ("LO: " if not no else "MAT LO: ") + tr["why"], "no" if no else "yes", pair, [
-        {"k": "Tareeka", "v": why, "ok": "yes"}] + [{"k": q[0], "v": q[2], "ok": "yes" if q[1] else "no"} for q in checks] + [{"k": "SL", "v": f"{sl:.6g}, aage candle dekh kar badlega", "ok": "yes"},
-        {"k": "Fees vs SL", "v": f"kharcha risk ka {cr * 100:.0f}%", "ok": "yes" if cr <= c["maxCostR"] else "no"}] + [{"k": "Rok", "v": x, "ok": "no"} for x in no if not x.startswith("bharosa")])
-    if not no: ev.append(f"📈 {NAME[kind].upper()}: {pair} {side}\nBharosa {pts}/5. {why}\n📒 Paper: {'entry' if market_now else 'entry tab jab price aaye'} {entry:.6g} · SL {sl:.6g} · risk ${tr['riskAmt']}\nExit candle dekh kar: cost to cost ya peeche chalta SL.")
+        {"k": "Tareeka", "v": why, "ok": "yes"}] + [{"k": q[0], "v": q[2], "ok": "yes" if q[1] else "no"} for q in checks] + [{"k": "SL", "v": f"{sl:.6g}" + (", warna din khatam par exit" if kind == "day5" else ", aage candle dekh kar badlega"), "ok": "yes"},
+        {"k": "Fees vs SL", "v": f"risk ka {cr * 100:.0f}%" + ("" if c["fees"] else ", hisaab me nahi gini"), "ok": "yes" if cr <= c["maxCostR"] else "half"}] + [{"k": "Rok", "v": x, "ok": "no"} for x in no if not x.startswith("bharosa")])
+    if not no: ev.append(f"📈 {NAME[kind].upper()}: {pair} {side}\nBharosa {pts}/5. {why}\n📒 Paper: {'entry' if market_now else 'entry tab jab price aaye'} {entry:.6g} · SL {sl:.6g} · risk ${tr['riskAmt']}\n" + ("Exit: SL ya subah 5:30 par." if kind == "day5" else "Exit candle dekh kar: cost to cost ya peeche chalta SL."))
     return tr
 
 def run(pair, kind, k, cur, day=None, late=0, px=None):
@@ -107,16 +131,23 @@ def run(pair, kind, k, cur, day=None, late=0, px=None):
     with B.LOCK:
         a = atrs(k, n); mine = [t for t in S["trades"] if t["src"] == "swing" and t["pair"] == pair and t.get("kind") == kind and t["status"] in ("PENDING", "OPEN")]
         for tr in mine:
+            if k[0][0] > tr["lastT"] + sec: tr.update(status="GAP", closed=B.now(), closedAt=B.now()); continue       # PC lamba band tha: andaza mat lagao
             for i, b in enumerate(k):
                 if b[0] > tr["lastT"] and tr["status"] in ("PENDING", "OPEN"): step(tr, b, a[i], ev, True, clean(k[:i + 1]), clean(k[:i]))
         live_ = [t for t in mine if t["status"] in ("PENDING", "OPEN")]; last = k[-1]
         pull = day_pull([x for x in day or [] if x[0] < last[0] // 86400 * 86400])
         same = [t for t in S["trades"] if t["src"] == "swing" and t["pair"] == pair and t.get("kind") == kind]
         def free(real): return not any(t["taken"] == real for t in live_) and not any(t["taken"] == real and t["status"] == "CLOSED" and t["closed"] >= last[0] for t in same)
-        def go(d, entry, sl, why, size, mkt):
-            ck = score(k, a, d, pull); real = sum(1 for q in ck if q[1]) >= S["cfg"]["minScore"]
+        def go(d, entry, sl, why, size, mkt, ck=None):
+            real = all(q[1] for q in ck) if ck else sum(1 for q in score(k, a, d, pull) if q[1]) >= S["cfg"]["minScore"]; ck = ck or score(k, a, d, pull)
             if free(real) and (real or not any(t["taken"] for t in live_)): new(pair, kind, d, last[0], entry, sl, why, size, mkt, ev, sec, ck)
-        if kind == "swing":
+        if kind == "day5":
+            L = levels5(k, day or []); PLAN5[pair] = {"hi": L["hi"], "lo": L["lo"], "dir": 1 if L["pull"] > 0 else -1, "d0": L["d0"], "ok": L["comp"] <= 1.2 and (L["d0"] // 86400 + 3) % 7 < 5, "done": any(t["taken"] and t["t"] >= L["d0"] for t in same)} if L else None
+            d, ck = signal5(k, a, L); real = d and all(q[1] for q in ck)
+            if d and S["cfg"]["day5"] and late < 600 and not any(t["taken"] == bool(real) and t["t"] >= L["d0"] for t in same):
+                e = px or last[4]; go(d, e, e - d * L["half"], f"5m candle aaj ke {'upar' if d > 0 else 'neeche'} wale level {L['hi' if d > 0 else 'lo']:.6g} ke {'upar' if d > 0 else 'neeche'} band hui", 1, True, ck)
+                if real: PLAN5[pair]["done"] = True
+        elif kind == "swing":
             PLAN[pair] = dict(zip(("hi", "lo"), band(k)), t=B.now(), dir=0 if pull is None else 1 if pull > 0 else -1)
             d = breakout(k)
             if d and S["cfg"]["swing"] and late < 7200: go(d, px or last[4], last[4] - d * M * a[-1], f"4H candle pichhli {N} candle ke {'high ke upar' if d > 0 else 'low ke neeche'} band hui", 1, True)
@@ -130,7 +161,7 @@ def run(pair, kind, k, cur, day=None, late=0, px=None):
 
 def scan():
     c = B.S["cfg"]
-    for kind in ("swing", "box1"):
+    for kind in ("day5", "swing", "box1"):
         tf = TF_[kind]; sec = market.TF[tf][1]; cur = int(B.now()) // sec * sec; late = B.now() - cur
         if late < 5: continue
         for p in B.pairs():
@@ -150,7 +181,7 @@ def scan():
                 if done[-1][0] != cur - sec:
                     if late > 300: d["done"] = cur
                     return
-                day = [x[:5] for x in market.klines(p, "D", 400, ttl=1800)[0] if x[0] + 86400 <= cur]
+                day = [x[:5] for x in market.klines(p, "D", 400, ttl=min(1800, B.now() % 86400))[0] if x[0] + 86400 <= cur]
                 d["done"] = cur; run(p, kind, done, cur, day, late, now_[-1][4] if now_ else None)
             if now_ and act:
                 ev = []; d["look"] = B.now()

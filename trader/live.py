@@ -43,16 +43,16 @@ def disconnect():
 
 def kind_ok(kind):
     """Naya tareeka (trend + pullback) apna khud ka record banaye, tabhi asli paise ka card."""
-    if kind in ("swing", "box1"): return False          # SL peeche chalane wala asli order abhi nahi bana: sirf paper
+    if kind in ("swing", "box1", "day5"): return False          # SL peeche chalane wala asli order abhi nahi bana: sirf paper
     if kind != "trend": return True
-    r = [t["R"] for t in B.S["trades"] if t["taken"] and t["status"] == "CLOSED" and t.get("kind") == "trend"]
+    r = [t.get("net", t["R"]) for t in B.S["trades"] if t["taken"] and t["status"] == "CLOSED" and t.get("kind") == "trend"]
     return len(r) >= L()["needPaper"] and sum(r) > 0
 
 def readiness():
     """Asli trade ke liye paper record kaisa hai (fees kaat kar)."""
     ts = [t for t in B.S["trades"] if t["taken"] and t["status"] == "CLOSED" and t.get("src") != "app"]
-    n, net = len(ts), sum(t["R"] for t in ts)
-    win, loss = sum(t["R"] for t in ts if t["R"] > 0), -sum(t["R"] for t in ts if t["R"] < 0)
+    rs = [t.get("net", t["R"]) for t in ts]; n, net = len(ts), sum(rs)          # asli paise ka taala hamesha fees gin kar
+    win, loss = sum(x for x in rs if x > 0), -sum(x for x in rs if x < 0)
     pf = win / loss if loss else (9.9 if win else 0)
     need = L()["needPaper"]
     ch = [{"k": f"{need} paper trade poore", "v": f"{n}/{need}", "ok": n >= need, "p": min(1, n / need)},

@@ -5,7 +5,7 @@ os.environ.update(ST_BASE=BB,ST_PORT="8799",ST_SHARK_BASE="http://127.0.0.1:9911
 os.makedirs(os.path.join(BB,"data")); json.dump({"acct":{"bal":15025,"start":10000},"trades":[{"taken":True,"status":"CLOSED"}],"tg":{"token":None},"bias":{}},open(os.path.join(BB,"data","state.json"),"w"))
 sys.path[:0]=[HERE,os.path.join(HERE,"..","trader")]
 import mock; mock.start(); import brain as B, live, shark, market, swing; shark.LIMIT.n=9999
-msgs=[]; B.tg=lambda m:msgs.append(m) or True; B.S["cfg"].update(own=False,trendOnly=False,swing=False,box1=False); B.S["rules"].pop("tf:5",0); B.S["rules"].pop("tf:15",0)
+msgs=[]; B.tg=lambda m:msgs.append(m) or True; B.S["cfg"].update(own=False,trendOnly=False,swing=False,box1=False,day5=False,fees=True); B.S["rules"].pop("tf:5",0); B.S["rules"].pop("tf:15",0)
 assert B.S["acct"]["bal"]==10000 and B.S["oldAcct"]["bal"]==15025 and os.path.exists(os.path.join(BB,"data","state_purana_v1.json"))
 threading.Thread(target=B.main,daemon=True).start(); time.sleep(1.5)
 def req(p,b=None,h={},tok=True,m=None):
@@ -137,7 +137,24 @@ def tr0(): return {**B.make_trade({"pair":"BTCUSD","side":"BUY","t":0,"entry":10
 q=tr0(); e=[]; swing.step(q,[1,100,112,99,111],4,e,True,.1,.1); a1=q["sl"]; swing.step(q,[2,111,111,106,107],4,e,True,.1,.1); ok("mazboot ulti candle: cost to cost ya behtar", q["sl"]>=100 and q["be"])
 q=tr0(); B.S["cfg"]["half12"]=True; swing.step(q,[1,100,121,99,118],4,e,True,.1,.1); swing.step(q,[2,118,118,80,85],4,e,True,.1,.1); ok("aadha munafa 1:2 par", q["half"]==2 and q["status"]=="CLOSED" and 1<q["gross"]<2); B.S["cfg"]["half12"]=False
 ok("naye tareeke ka asli card nahi", not B.live.kind_ok("swing"))
-s,j=req("/api/state"); ok("app ko swing record mila", s==200 and j["swing"]["swing"]["n"]>=1); market.klines=keep3; B.now=rn3; B.pairs=pr; B.S["cfg"]["swing"]=False
+# --- 5m din ka breakout + bina fees
+wd=int(time.time())//86400*86400
+while (wd//86400+3)%7!=2: wd-=86400                 # Budhvaar
+f5=[[wd-(400-i)*300,200,200.5,199.5,200+(i%2)*.1,0] for i in range(400)]; x5=[]; at5=[wd]
+D5=lambda up:[[wd-(300-i)*86400,z-1,z+5,z-5,z,0] for i in range(300) for z in [200-(299-i)*up*1.0]]
+upd=[1]
+def kl5(pair,tf,n,ttl=4,prio=False): return ((f5+x5)[-500:],"Shark") if tf=="5" else (D5(upd[0]),"Shark") if tf=="D" else ([],None)
+def b5(o,h,l,c): x5.append([at5[0],o,h,l,c,0]); at5[0]+=300
+def sc5(p): x5.append([at5[0],p,p,p,p,0]); swing.SEEN.clear(); B.now=lambda:at5[0]+20; swing.scan(); x5.pop()
+market.klines=kl5; B.S["trades"].clear(); B.S["cfg"].update(day5=True,swing=False,box1=False,fees=False)
+b5(200,200.5,199.5,200); sc5(200); L=swing.PLAN5["BTCUSD"]; ok("aaj ke level: open +/- aadhi range", L["hi"]==205 and L["lo"]==195 and L["dir"]==1 and L["ok"] and not B.S["trades"])
+b5(200,203,199,202); b5(202,206.5,202,206); upd[0]=-1; sc5(206); z=B.S["trades"]; ok("1D trend ulta: sirf record", len(z)==1 and not z[0]["taken"])
+upd[0]=1; z.clear(); m0=len(msgs); sc5(206); t=z[-1]; ok("5m breakout BUY, SL aadhi range", t["taken"] and t["status"]=="OPEN" and t["entry"]==206 and t["sl"]==201 and swing.PLAN5["BTCUSD"]["done"] and any("DIN KA BREAKOUT" in m for m in msgs[m0:]))
+b5(206,207,204,204.5); b5(204.5,207,204,206.8); sc5(206.8); ok("din me ek hi trade", len(z)==1)
+while at5[0]<wd+86400: b5(210,211,209,211)
+sc5(211); ok("din khatam par exit, bina fees natija, fees alag likhi", t["exit"]=="DIN" and t["R"]==1.0 and t["net"]<1 and t["cost"]>0)
+B.S["cfg"].update(day5=False,fees=True); market.klines=kl
+s,j=req("/api/state"); ok("app ko swing record mila", s==200 and j["swing"]["day5"]["n"]>=1); market.klines=keep3; B.now=rn3; B.pairs=pr; B.S["cfg"]["swing"]=False
 if os.name=="nt":
     raw=open(live.keyfile()).read(); ok("Windows tijori: key band hai aur khulti hai",'"dpapi"' in raw and B.live.vault.load(live.keyfile())["secret"]=="sekret")
     import run, app; ok("Edge ya Chrome mila: "+str(app.browser()),bool(app.browser()))

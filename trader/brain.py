@@ -50,7 +50,7 @@ START_RULES = {"bias:counter": "skip", "rej:big": "skip", "time:night": "skip", 
 CFG = {"riskPct": 1.0, "rr": 2.0, "slMult": 1.0, "be": True, "takerPct": 0.05, "gst": 18.0, "slipPct": 0.01,
        "maxCostR": 0.35, "maxSame": 2, "dayStopR": 4.0, "coolN": 3, "coolMin": 60, "sound": True, "motion": True,
        "own": True, "tf5": True, "tf15": True, "tf60": True,
-       "auto": True, "trendOnly": True, "trendTr": True, "swing": True, "box1": True, "minScore": 4, "half12": False}          # khud paper trade; sirf bias ki taraf; trend + pullback wali entry      # own: app khud 9/21 EMA ke signal nikale
+       "auto": True, "trendOnly": True, "trendTr": True, "swing": True, "box1": True, "minScore": 4, "half12": False, "day5": True, "fees": False}          # khud paper trade; sirf bias ki taraf; trend + pullback wali entry      # own: app khud 9/21 EMA ke signal nikale
 CFG_LIM = {"riskPct": (0.1, 3), "rr": (1, 5), "slMult": (0.5, 3), "takerPct": (0, 0.5), "gst": (0, 30), "slipPct": (0, 0.2),
            "maxCostR": (0.05, 2), "maxSame": (1, 10), "dayStopR": (1, 20), "coolN": (2, 10), "coolMin": (0, 480), "minScore": (3, 5)}
 DEFAULT_STATE = {
@@ -254,8 +254,8 @@ def decide(sig):
     # 4. kharcha
     risk = abs(sig["entry"] - sig["sl"]); cr = cost_R(sig["pair"], sig["entry"], sig["sl"], risk)
     ok = cr <= c["maxCostR"]
-    step("Fees vs SL", f"kharcha risk ka {cr * 100:.0f}% (limit {c['maxCostR'] * 100:.0f}%)", "yes" if ok else "no")
-    if not ok: no.append(f"SL itna chhota hai ki fees hi risk ka {cr * 100:.0f}% kha jayegi")
+    step("Fees vs SL", f"kharcha risk ka {cr * 100:.0f}% " + (f"(limit {c['maxCostR'] * 100:.0f}%)" if c["fees"] else "(hisaab me nahi gini)"), "yes" if ok else "no" if c["fees"] else "half")
+    if not ok and c["fees"]: no.append(f"SL itna chhota hai ki fees hi risk ka {cr * 100:.0f}% kha jayegi")
     # 5. anushasan
     live_ = [t for t in S["trades"] if t["taken"] and t["status"] in ("PENDING", "OPEN")]
     same = [t for t in live_ if t["side"] == sig["side"] and (t["pair"] == sig["pair"] or (t["pair"].startswith(CRYPTO) and sig["pair"].startswith(CRYPTO)))]
@@ -377,7 +377,7 @@ def step_bar(tr, t, o, h, l, c, ev):
             else:
                 if v["be"] and sg * ((h if buy else l) - tr["entry"]) >= v["risk"]: v["sl"] = tr["entry"]
                 continue
-            v["R"] = round(sg * (x - tr["entry"]) / v["risk"] - cost_R(tr["pair"], tr["entry"], x, v["risk"]), 3)
+            v["R"] = round(sg * (x - tr["entry"]) / v["risk"] - (cost_R(tr["pair"], tr["entry"], x, v["risk"]) if S["cfg"]["fees"] else 0), 3)
     if tr["track"] and tr["status"] == "CLOSED" and all(v["R"] is not None for v in (tr["v"] or {}).values()) and (not tr.get("post") or tr["post"]["n"] >= 24 or tr["post"]["tp"]):
         tr["track"] = 0
 
@@ -391,17 +391,18 @@ def close_trade(tr, t, px, why, ev):
     sg = 1 if tr["side"] == "BUY" else -1
     gross = sg * (px - tr["entry"]) / tr["risk"]; gross = (gross + tr["half"]) / 2 if tr.get("half") else gross; cost = cost_R(tr["pair"], tr["entry"], px, tr["risk"]) + tr.get("fund", 0)
     R = round(gross - cost, 2)
-    tr.update(status="CLOSED", closed=t, closedAt=now(), exit=why, exitPx=px, gross=round(gross, 2), cost=round(cost, 2), R=R)
+    net = round(gross - cost, 2); R = R if S["cfg"]["fees"] else round(gross, 2)       # fees: aapne kaha khud dekhoge. Asli trade ka taala aur seekh phir bhi "net" se
+    tr.update(net=net, status="CLOSED", closed=t, closedAt=now(), exit=why, exitPx=px, gross=round(gross, 2), cost=round(cost, 2), R=R)
     if tr["taken"]:
         tr["pnl"] = round(R * tr["riskAmt"], 2); S["acct"]["bal"] = round(S["acct"]["bal"] + tr["pnl"], 2)
         S["curve"] = (S["curve"] + [[now(), S["acct"]["bal"]]])[-3000:]
-        icon = {"TP": "🎯", "SL": "🛑", "BE": "🟰", "TIME": "⏰", "HATH": "✋", "TRAIL": "🎯", "PALTA": "🔄"}.get(why, "•")
-        ev.append(f"{icon} PAPER: {tr['pair']} {tr['side']} {why} → {R:+}R fees kaat kar ({tr['pnl']:+} $) · Balance ${S['acct']['bal']}")
-        think("close", f"{tr['pair']} {tr['side']} band", f"{'Target' if why == 'TP' else 'SL' if why == 'SL' else 'Cost-to-cost' if why == 'BE' else 'Peeche chalta SL' if why == 'TRAIL' else 'Trend palta' if why == 'PALTA' else 'Band'}: {R:+}R (fees {cost:.2f}R)", "yes" if R > 0 else "no", tr["pair"])
+        icon = {"TP": "🎯", "SL": "🛑", "BE": "🟰", "TIME": "⏰", "HATH": "✋", "TRAIL": "🎯", "PALTA": "🔄", "DIN": "🌙"}.get(why, "•")
+        ev.append(f"{icon} PAPER: {tr['pair']} {tr['side']} {why} → {R:+}R{" fees kaat kar" if S["cfg"]["fees"] else ""} ({tr['pnl']:+} $) · Balance ${S['acct']['bal']}")
+        think("close", f"{tr['pair']} {tr['side']} band", f"{'Target' if why == 'TP' else 'SL' if why == 'SL' else 'Cost-to-cost' if why == 'BE' else 'Peeche chalta SL' if why == 'TRAIL' else 'Trend palta' if why == 'PALTA' else 'Din khatam' if why == 'DIN' else 'Band'}: {R:+}R (fees {cost:.2f}R)", "yes" if R > 0 else "no", tr["pair"])
     if tr["src"] != "app":
         for tag in tr["tags"]:
             s = S["tags"].setdefault(tag, {"n": 0, "w": 0, "R": 0.0, "s2": 0.0})
-            s["n"] += 1; s["w"] += 1 if R > 0 else 0; s["R"] = round(s["R"] + R, 3); s["s2"] = round(s["s2"] + R * R, 3)
+            s["n"] += 1; s["w"] += 1 if net > 0 else 0; s["R"] = round(s["R"] + net, 3); s["s2"] = round(s["s2"] + net * net, 3)
         learn()
     tr["track"] = 120 if tr["v"] else 24
     if R < 0: tr["post"] = {"tp": False, "opp": 0, "n": 0}
@@ -529,7 +530,7 @@ def evening_report(day=None):
     w = sum(1 for t in taken if t["R"] > 0); l = sum(1 for t in taken if t["R"] < 0)
     out = [f"🧠 TRADER REPORT ({day.strftime('%d %b')})",
            f"Paper trade liye: {len(taken)} → {w} win, {l} loss, {len(taken) - w - l} cost-to-cost",
-           f"Aaj ka P&L (fees kaat kar): {pnl:+} $ ({sum(t['R'] for t in taken):+.1f}R) · Balance ${S['acct']['bal']} (shuru ${S['acct']['start']})"]
+           f"Aaj ka P&L ({'fees kaat kar' if S['cfg']['fees'] else 'bina fees'}): {pnl:+} $ ({sum(t['R'] for t in taken):+.1f}R) · Balance ${S['acct']['bal']} (shuru ${S['acct']['start']})"]
     byp = {}
     for t in taken:
         d = byp.setdefault(t["pair"], [0, 0, 0.0]); d[0] += 1; d[1] += t["R"] > 0; d[2] += t["R"]
@@ -820,7 +821,7 @@ def upnl(t):
     p = market.PRICE.get(t["pair"]) if t["src"] != "signal" else None
     px = p["p"] if p else S["lastPrice"].get(t["pair"])
     if t["status"] != "OPEN" or not px: return None
-    R = (1 if t["side"] == "BUY" else -1) * (px - t["entry"]) / t["risk"] - cost_R(t["pair"], t["entry"], px, t["risk"])
+    R = (1 if t["side"] == "BUY" else -1) * (px - t["entry"]) / t["risk"] - (cost_R(t["pair"], t["entry"], px, t["risk"]) if S["cfg"]["fees"] else 0)
     return {"px": px, "R": round(R, 2), "usd": round(R * t["riskAmt"], 2)}
 
 def app_state():
@@ -839,7 +840,7 @@ def app_state():
             "all": {"n": len(cl), "w": sum(1 for t in cl if t["R"] > 0), "R": round(sum(t["R"] for t in cl), 2), "pf": round(w / l, 2) if l else None, "fees": round(sum(t["cost"] for t in cl), 2)},
             "skip": {"n": len(sh), "saved": sum(1 for t in sh if t["R"] < 0), "missed": sum(1 for t in sh if t["R"] > 0), "R": round(sum(t["R"] for t in sh), 2)},
             "open": [{**slim(t), "u": upnl(t)} for t in ts if t["taken"] and t["status"] in ("PENDING", "OPEN")],
-            "pairs": [{"p": p, "bias": S["bias"].get(p), "px": (market.PRICE.get(p) or {}).get("p") or S["lastPrice"].get(p), "cost": round(cost_side(p) * 2, 3), "sw": swing.PLAN.get(p)} for p in pairs()], "swing": swing.public(),
+            "pairs": [{"p": p, "bias": S["bias"].get(p), "px": (market.PRICE.get(p) or {}).get("p") or S["lastPrice"].get(p), "cost": round(cost_side(p) * 2, 3), "sw": swing.PLAN.get(p), "d5": swing.PLAN5.get(p)} for p in pairs()], "swing": swing.public(),
             "thoughts": S["thoughts"][-40:], "learn": S["learnLog"][-20:][::-1], "causes": [{"k": k, "n": n, "name": CAUSE[k][0], "txt": CAUSE[k][1]} for k, n in sorted(causes.items(), key=lambda x: -x[1])],
             "rules": [{"tag": t, "name": tname(t) if not t.startswith("pair:") else t[5:], "v": v, "by": "aap" if S["userRules"].get(t) else "agent", **{k: S["tags"].get(t, {}).get(k, 0) for k in ("n", "w", "R")}} for t, v in all_rules().items()],
             "tags": [{"tag": t, "name": tname(t), "n": s["n"], "w": s["w"], "avg": round(s["R"] / s["n"], 2), "se": round(stat(s)[1], 2), "rule": rule_of(t)} for t, s in S["tags"].items() if s["n"]],
@@ -861,7 +862,7 @@ def app_chart(pair, tf, bars=500):
         ind = {"f": ff[q:], "s": ss[q:], "x": [[t(i), d] for i, d in r["cross"] if i >= q], "box": [[t(g["i"]), g["d"]] for g in r["box"] if g["i"] >= q],
                "tri": [[t(g["i"]), g["d"]] for g in r["tri"] if g["i"] >= q], "line": [[t(a), t(z), y, d] for a, z, y, d in r["line"] if z >= q]}
     return {"pair": pair, "tf": tf, "src": src, "step": market.TF[tf][1], "k": [x[:5] for x in k], "ind": ind, "fc": make_fc(pair, tf, k[-500:]) if len(k) > 100 else None,
-            "don": swing.PLAN.get(pair) if tf == "240" else None, "pdh": (b.get("d") or {}).get("pdh"), "pdl": (b.get("d") or {}).get("pdl"), "trades": tr}
+            "don": swing.PLAN.get(pair) if tf == "240" else swing.PLAN5.get(pair) if tf in ("5", "15") else None, "pdh": (b.get("d") or {}).get("pdh"), "pdl": (b.get("d") or {}).get("pdl"), "trades": tr}
 
 SHAPE = {"trend": 2, "ray": 2, "hline": 1, "vline": 1, "chan": 3, "rect": 2, "fib": 2, "long": 3, "short": 3, "text": 1, "brush": 400}
 def set_draw(pair, items):

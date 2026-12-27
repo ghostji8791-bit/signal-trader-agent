@@ -1,4 +1,5 @@
-# Signal Trader - ek baar ka setup. Python dhoondo/install karo, agent download karo, auto-start lagao.
+# Signal Trader - setup aur repair. Python dhoondo/install karo, agent download karo, auto-start lagao, app kholo.
+# Aapka record (data folder) kabhi nahi mitata.
 $ErrorActionPreference = "Stop"
 $repo = "ghostji8791-bit/signal-trader-agent"
 $ravi = "F:\Cloud session by Ravi\Trading Agent"
@@ -6,7 +7,9 @@ if (Test-Path "F:\") { New-Item -ItemType Directory -Force -Path $ravi | Out-Nul
 else { $base = Join-Path $env:USERPROFILE "Documents\SignalTrader" }
 Write-Host "Agent ka folder: $base"
 # purana chalta hua agent band karo (naya folder se chalega)
-Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -match 'trader\\(run|brain)\.py' } | ForEach-Object { try { Stop-Process -Id $_.ProcessId -Force } catch {} }
+Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -match 'trader\\(run|brain|app)\.py' } | ForEach-Object { try { Stop-Process -Id $_.ProcessId -Force } catch {} }
+# sirf Signal Trader ki apni atki hui window (aapka Chrome / Edge nahi)
+Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -match '--app=http://127\.0\.0\.1:8765/app' } | ForEach-Object { try { Stop-Process -Id $_.ProcessId -Force } catch {} }
 Start-Sleep 2
 $app  = Join-Path $base "app"
 Write-Host "== Signal Trader setup ==" -ForegroundColor Cyan
@@ -24,7 +27,7 @@ if (-not $py) {
   Write-Host "Python nahi mila, install kar raha hoon (2-3 minute)..." -ForegroundColor Yellow
   winget install -e --id Python.Python.3.12 --scope user --silent --accept-package-agreements --accept-source-agreements | Out-Null
   $py = Find-Python
-  if (-not $py) { Write-Host "Python install nahi ho paya. python.org se Python install karo ('Add to PATH' tick karke), phir ye dobara chalao." -ForegroundColor Red; pause; exit 1 }
+  if (-not $py) { Write-Host "Python install nahi ho paya. python.org se Python install karo ('Add to PATH' tick karke), phir ye dobara chalao." -ForegroundColor Red; pause; return }
 }
 Write-Host "Python: $py"
 
@@ -58,8 +61,24 @@ $startup = [Environment]::GetFolderPath("Startup")
 $q = '"'
 $line = 'CreateObject("WScript.Shell").Run ' + $q+$q+$q + $pyw + $q+$q + ' ' + $q+$q + $run + $q+$q+$q + ', 0, False'
 $line | Out-File (Join-Path $startup "SignalTrader.vbs") -Encoding ascii
+Remove-Item (Join-Path $base "data\shortcut_v2.ok") -ErrorAction SilentlyContinue      # Desktop icon dobara sahi bane
 Start-Process $pyw -ArgumentList "`"$run`"" -WorkingDirectory $base -WindowStyle Hidden
-Start-Sleep 4
-try { $r = Invoke-RestMethod "http://127.0.0.1:8765/ping" -TimeoutSec 5; Write-Host "Trader agent chal raha hai (v$($r.version)). Ab ye window band kar sakte ho." -ForegroundColor Green }
-catch { Write-Host "Agent shuru ho raha hai... 1 minute baad Telegram par message aayega." -ForegroundColor Yellow }
-pause
+Write-Host "Agent chalu ho raha hai..."
+$ok = $null
+for ($n = 0; $n -lt 30 -and -not $ok; $n++) { Start-Sleep 2; try { $ok = Invoke-RestMethod "http://127.0.0.1:8765/ping" -TimeoutSec 3 } catch {} }
+if ($ok) {
+  Write-Host "Theek ho gaya. Agent chal raha hai (v$($ok.version)). App khol raha hoon..." -ForegroundColor Green
+  Start-Sleep 7       # launcher khud icon bana kar app kholta hai
+  if (-not (Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -match '--app=http://127\.0\.0\.1:8765/app' })) { Start-Process $pyw -ArgumentList "`"$(Join-Path $app 'trader\app.py')`"" -WorkingDirectory $base }
+  Write-Host "Ab ye window band kar sakte ho."
+} else {
+  $o = @("SIGNAL TRADER REPAIR", "Python: $py", (& $py --version 2>&1 | Out-String).Trim(), "Folder: $base", "Version: $(Get-Content (Join-Path $app 'version.txt') -ErrorAction SilentlyContinue)")
+  foreach ($f in @("launcher.log", "brain.err")) { $o += "--- $f"; $o += (Get-Content (Join-Path $base "data\$f") -Tail 25 -ErrorAction SilentlyContinue) }
+  $o += "--- seedha chala kar"; $env:ST_BASE = $base; $env:PYTHONIOENCODING = "utf-8"
+  $e = Join-Path $env:TEMP "st_err.txt"; $q2 = Start-Process $py -ArgumentList "`"$(Join-Path $app 'trader\brain.py')`"" -WorkingDirectory $base -WindowStyle Hidden -RedirectStandardError $e -PassThru
+  Start-Sleep 8; try { Stop-Process -Id $q2.Id -Force -ErrorAction SilentlyContinue } catch {}; $o += (Get-Content $e -Tail 20 -ErrorAction SilentlyContinue)
+  $t = ($o -join "`r`n") -replace '\d{6,}:[A-Za-z0-9_-]{30,}', '[token]' -replace 'github_pat_[A-Za-z0-9_]+', '[token]'
+  Write-Host $t; try { Set-Clipboard $t } catch {}
+  Write-Host "Agent chalu nahi hua. Upar wala text COPY ho chuka hai: Claude chat me paste (Ctrl+V) karo." -ForegroundColor Yellow
+}
+if (-not $env:ST_CI) { pause }

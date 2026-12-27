@@ -17,12 +17,23 @@ def browser():
             f = os.path.join(p, rel)
             if p and os.path.exists(f): return f
 
+def problem():
+    """Agent chalu nahi hua: khaali window ke bajay wajah dikhao."""
+    txt = []
+    for f in ("launcher.log", "brain.err"):
+        try: txt += open(os.path.join(BASE, "data", f), encoding="utf-8", errors="replace").read().strip().splitlines()[-6:]
+        except OSError: pass
+    m = "Agent chalu nahi ho paya. Is window ki photo Claude chat me bhejo.\n\n" + "\n".join(x[:160] for x in txt)
+    if os.name == "nt":
+        import ctypes; ctypes.windll.user32.MessageBoxW(0, m, "Signal Trader", 0x30)
+    else: print(m)
+
 def main():
     if not alive():
         subprocess.Popen([sys.executable, os.path.join(HERE, "run.py")], cwd=BASE)
-        for _ in range(40):
-            time.sleep(.5)
-            if alive(): break
+        t = time.time()
+        while time.time() - t < 45 and not alive(): time.sleep(.5)
+        if not alive(): return problem()
     b = browser()
     if b:      # alag profile: aapke Chrome/Edge tab, history aur extension se bilkul alag window
         subprocess.Popen([b, f"--app={URL}/app", "--user-data-dir=" + os.path.join(BASE, "data", "window"), "--window-size=1440,900", "--no-first-run", "--no-default-browser-check", "--disable-extensions"])

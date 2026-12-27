@@ -25,3 +25,11 @@ jobs:
           $h = Invoke-WebRequest http://127.0.0.1:8765/app; "app $($h.StatusCode)"
           $w = Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -match '--app=http://127.0.0.1:8765/app' } | Select-Object -First 1; "window: $($w.Name)"
           if (-not (Test-Path "$env:USERPROFILE\Desktop\Signal Trader.lnk") -or -not $p.ui -or -not $w) { exit 1 }
+      - name: Repair command (install.ps1) Windows PowerShell 5 me
+        shell: powershell
+        env: {ST_CI: "1"}
+        run: |
+          Get-Content install.ps1 -Raw | Invoke-Expression
+          $p = Invoke-RestMethod http://127.0.0.1:8765/ping; "repair ping $($p.version)"
+          Start-Sleep 6; $w = Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -match '--app=http://127.0.0.1:8765/app' } | Select-Object -First 1; "repair window: $($w.Name)"
+          if (-not $p.ui -or -not $w) { exit 1 }

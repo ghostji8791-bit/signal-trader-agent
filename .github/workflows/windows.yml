@@ -23,7 +23,7 @@ jobs:
           Get-Content "$b\data\launcher.log"; if (Test-Path "$b\data\brain.err") { Get-Content "$b\data\brain.err" }
           $p = Invoke-RestMethod http://127.0.0.1:8765/ping; "ping $($p.version) ui=$($p.ui)"
           $h = Invoke-WebRequest http://127.0.0.1:8765/app; "app $($h.StatusCode)"
-          $w = Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -match '--app=http://127.0.0.1:8765/app' } | Select-Object -First 1; "window: $($w.Name)"
+          $w = Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -match '--app=http://127.0.0.1:\d+/app' } | Select-Object -First 1; "window: $($w.Name)"
           if (-not (Test-Path "$env:USERPROFILE\Desktop\Signal Trader.lnk") -or -not $p.ui -or -not $w) { exit 1 }
       - name: Repair command (install.ps1) Windows PowerShell 5 me
         shell: powershell
@@ -31,5 +31,16 @@ jobs:
         run: |
           Get-Content install.ps1 -Raw | Invoke-Expression
           $p = Invoke-RestMethod http://127.0.0.1:8765/ping; "repair ping $($p.version)"
-          Start-Sleep 6; $w = Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -match '--app=http://127.0.0.1:8765/app' } | Select-Object -First 1; "repair window: $($w.Name)"
+          Start-Sleep 6; $w = Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -match '--app=http://127.0.0.1:\d+/app' } | Select-Object -First 1; "repair window: $($w.Name)"
           if (-not $p.ui -or -not $w) { exit 1 }
+      - name: Port 8765 band ho (WinError 10013), tab bhi app khule
+        shell: pwsh
+        run: |
+          Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -match 'trader\\(run|brain|app)\.py|--app=http://127.0.0.1' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }; Start-Sleep 3
+          $l = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Any, 8765); $l.ExclusiveAddressUse = $true; $l.Start()
+          $b = "$env:RUNNER_TEMP\Trading Agent\SignalTrader"; $py = (Get-Command python).Source; Remove-Item "$b\data\*.log","$b\data\brain.err" -ErrorAction SilentlyContinue
+          Start-Process (Join-Path (Split-Path $py) "pythonw.exe") -ArgumentList "`"$b\app\trader\app.py`""; Start-Sleep 25
+          Get-Content "$b\data\*.log"; if (Test-Path "$b\data\brain.err") { Get-Content "$b\data\brain.err" }
+          $port = Get-Content "$b\data\port.txt"; $p = Invoke-RestMethod "http://127.0.0.1:$port/ping"; "band port ping $($p.version) port $port"
+          $w = Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -match "--app=http://127.0.0.1:$port/app" } | Select-Object -First 1; "band port window: $($w.Name)"; $l.Stop()
+          if ($port -eq 8765 -or $p.app -ne "signal-trader" -or -not $w) { exit 1 }

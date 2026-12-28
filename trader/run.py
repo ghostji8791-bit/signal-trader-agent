@@ -4,7 +4,7 @@ Signal Trader launcher: brain chalata hai, gir jaye to dobara chalata hai,
 aur har 5 minute GitHub se naya update dekhta hai (mila to khud update + restart).
 Chrome extension ki files bhi yahi update karta hai.
 """
-import os, sys, time, json, socket, shutil, zipfile, subprocess, urllib.request, io, datetime
+import os, sys, time, json, shutil, zipfile, subprocess, urllib.request, io, datetime
 
 REPO = "ghostji8791-bit/signal-trader-agent"
 BRANCH = "main"
@@ -191,13 +191,16 @@ def flag(name):
     return os.path.join(DATA, name)
 
 def single_instance():
-    s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    """Ek hi launcher chale. Port ki jagah file ka taala: port Windows kabhi rok leta hai."""
+    f = open(flag("launcher.lock"), "a+")
     try:
-        s.bind(("127.0.0.1", 8766))
-        s.listen(1)
-        return s
+        if os.name == "nt":
+            import msvcrt; f.seek(0); msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl; fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        return f
     except OSError:
-        return None
+        f.close(); return None
 
 def start_brain():
     flags = 0x08000000 if os.name == "nt" else 0   # CREATE_NO_WINDOW

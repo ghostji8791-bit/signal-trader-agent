@@ -9,7 +9,7 @@ Write-Host "Agent ka folder: $base"
 # purana chalta hua agent band karo (naya folder se chalega)
 Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -match 'trader\\(run|brain|app)\.py' } | ForEach-Object { try { Stop-Process -Id $_.ProcessId -Force } catch {} }
 # sirf Signal Trader ki apni atki hui window (aapka Chrome / Edge nahi)
-Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -match '--app=http://127\.0\.0\.1:8765/app' } | ForEach-Object { try { Stop-Process -Id $_.ProcessId -Force } catch {} }
+Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -match '--app=http://127\.0\.0\.1:\d+/app' } | ForEach-Object { try { Stop-Process -Id $_.ProcessId -Force } catch {} }
 Start-Sleep 2
 $app  = Join-Path $base "app"
 Write-Host "== Signal Trader setup ==" -ForegroundColor Cyan
@@ -62,14 +62,15 @@ $q = '"'
 $line = 'CreateObject("WScript.Shell").Run ' + $q+$q+$q + $pyw + $q+$q + ' ' + $q+$q + $run + $q+$q+$q + ', 0, False'
 $line | Out-File (Join-Path $startup "SignalTrader.vbs") -Encoding ascii
 Remove-Item (Join-Path $base "data\shortcut_v2.ok") -ErrorAction SilentlyContinue      # Desktop icon dobara sahi bane
+Remove-Item (Join-Path $base "data\port.txt") -ErrorAction SilentlyContinue
 Start-Process $pyw -ArgumentList "`"$run`"" -WorkingDirectory $base -WindowStyle Hidden
 Write-Host "Agent chalu ho raha hai..."
-$ok = $null
-for ($n = 0; $n -lt 30 -and -not $ok; $n++) { Start-Sleep 2; try { $ok = Invoke-RestMethod "http://127.0.0.1:8765/ping" -TimeoutSec 3 } catch {} }
+$ok = $null; $pt = Join-Path $base "data\port.txt"
+for ($n = 0; $n -lt 30 -and -not $ok; $n++) { Start-Sleep 2; try { $r = Invoke-RestMethod "http://127.0.0.1:$((Get-Content $pt -ErrorAction Stop | Select-Object -First 1).Trim())/ping" -TimeoutSec 3; if ($r.app -eq "signal-trader") { $ok = $r } } catch {} }
 if ($ok) {
   Write-Host "Theek ho gaya. Agent chal raha hai (v$($ok.version)). App khol raha hoon..." -ForegroundColor Green
   Start-Sleep 7       # launcher khud icon bana kar app kholta hai
-  if (-not (Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -match '--app=http://127\.0\.0\.1:8765/app' })) { Start-Process $pyw -ArgumentList "`"$(Join-Path $app 'trader\app.py')`"" -WorkingDirectory $base }
+  if (-not (Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -match '--app=http://127\.0\.0\.1:\d+/app' })) { Start-Process $pyw -ArgumentList "`"$(Join-Path $app 'trader\app.py')`"" -WorkingDirectory $base }
   Write-Host "Ab ye window band kar sakte ho."
 } else {
   $o = @("SIGNAL TRADER REPAIR", "Python: $py", (& $py --version 2>&1 | Out-String).Trim(), "Folder: $base", "Version: $(Get-Content (Join-Path $app 'version.txt') -ErrorAction SilentlyContinue)")

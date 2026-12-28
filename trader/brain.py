@@ -8,7 +8,7 @@ Chrome extension (aankh) TradingView se signal bhejta hai -> ye faisla karta hai
   - Asli trade (Shark Exchange): sirf aapki har-trade permission se -> live.py
 Desktop app: http://127.0.0.1:8765/app   (sirf isi PC se khulta hai)
 """
-import json, os, sys, time, threading, urllib.request, urllib.parse, datetime, traceback, secrets, shutil, mimetypes, math
+import json, os, sys, time, subprocess, threading, urllib.request, urllib.parse, datetime, traceback, secrets, shutil, mimetypes, math
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import market, live, shark, indicator, swing
 
@@ -18,7 +18,9 @@ DATA = os.path.join(BASE, "data")
 os.makedirs(DATA, exist_ok=True)
 STATE_F = os.path.join(DATA, "state.json")
 LOG_F = os.path.join(DATA, "brain.log")
-PORT = int(os.environ.get("ST_PORT", 8765))
+# 8765 kabhi Windows ya koi doosra program rok leta hai (WinError 10013 / 10048), tab agla khaali wala. Extension aur app.py me bhi yahi list hai.
+PORTS = [int(os.environ["ST_PORT"])] if os.environ.get("ST_PORT") else [8765, 8791, 18765, 28765, 38765, 47865]
+PORT = PORTS[0]
 try: VERSION = open(os.path.join(HERE, "..", "version.txt")).read().strip()
 except Exception: VERSION = "dev"
 TOKEN = secrets.token_urlsafe(24)          # har start par naya; sirf app ki apni window ko milta hai
@@ -938,6 +940,7 @@ def app_post(path, d):
 
 # ---------------------------------------------------------------- http
 OWN = {f"127.0.0.1:{PORT}", f"localhost:{PORT}"}
+BOOT = secrets.token_hex(8)          # is baar ki pehchaan: isi se pakka hota hai ki port par hum hi hain
 UIDIR = os.path.join(HERE, "ui")
 
 class H(BaseHTTPRequestHandler):
@@ -977,7 +980,7 @@ class H(BaseHTTPRequestHandler):
                 f = os.path.realpath(os.path.join(UIDIR, u.path[4:]))
                 if not f.startswith(os.path.realpath(UIDIR) + os.sep) or not os.path.isfile(f): return self._send({"error": "?"}, 404)
                 return self._raw(open(f, "rb").read(), {"js": "text/javascript; charset=utf-8", "css": "text/css; charset=utf-8", "woff2": "font/woff2", "json": "application/manifest+json"}.get(f.rsplit(".", 1)[-1]) or mimetypes.guess_type(f)[0] or "application/octet-stream", cache="max-age=60")
-            if u.path == "/ping": return self._send({"ok": True, "version": VERSION, "ui": True})
+            if u.path == "/ping": return self._send({"ok": True, "version": VERSION, "ui": True, "app": "signal-trader", "boot": BOOT})
             if u.path == "/state": return self._send(summary())
             if u.path == "/text": return self._send({"text": text_cmd(q.get("cmd", ""))})
             if u.path.startswith("/api/"):
@@ -1014,7 +1017,7 @@ class H(BaseHTTPRequestHandler):
             elif typ == "ghtoken":
                 tok = (ev.get("token") or "").strip()
                 open(os.path.join(DATA, "github_token.txt"), "w", encoding="utf-8").write(tok)
-                S["sent"].pop("gh", None); push_github("reports/latest.md", hourly_report())
+                S["sent"].pop("gh", None); threading.Thread(target=lambda: push_github("reports/latest.md", hourly_report()), daemon=True).start()
             elif typ == "bars":
                 CONN["bars"] = now(); bs = ev.get("bars") or []
                 if len(bs) > 2 and bs[-1][0] - bs[-2][0] == 300: market.add_ext(ev["pair"], bs)
@@ -1029,12 +1032,65 @@ class H(BaseHTTPRequestHandler):
         except Exception as e:
             log("POST error: " + traceback.format_exc()); self._send({"ok": False, "error": str(e)}, 500)
 
+class Srv(ThreadingHTTPServer):
+    allow_reuse_address = os.name != "nt"          # Windows par "reuse" ka matlab doosre ka port chheenna hota hai
+    daemon_threads = True
+
+def ping(p):
+    try: return json.loads(urllib.request.build_opener(urllib.request.ProxyHandler({})).open(f"http://127.0.0.1:{p}/ping", timeout=5).read())
+    except Exception: return {}
+
+def port_owner(p):
+    """Ye port kis program ke paas hai: (pid, naam). Windows ne khud reserve kiya ho to pid 0."""
+    if os.name != "nt": return 0, ""
+    try:
+        r = lambda *a: subprocess.run(a, capture_output=True, text=True, errors="replace", timeout=15, creationflags=0x08000000).stdout
+        pid = next((int(x.split()[-1]) for x in r("netstat", "-ano", "-p", "TCP").splitlines() if f":{p} " in x and "0.0.0.0:0" in x), 0)
+        return (pid, r("tasklist", "/FI", f"PID eq {pid}", "/FO", "CSV", "/NH").split(",")[0].strip('" \r\n')) if pid else (0, "Windows ne khud reserve kiya hai")
+    except Exception as e: return 0, f"pata nahi ({e})"
+
+def only_one():
+    """Do agent ek saath kabhi na chalein (record kharab hota aur message do baar aate). Purana atka ho to use band karo."""
+    f, pf = open(os.path.join(DATA, "brain.lock"), "a+"), os.path.join(DATA, "brain.pid")
+    for n in range(40):
+        try:
+            if os.name == "nt":
+                import msvcrt; f.seek(0); msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1)
+            else:
+                import fcntl; fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            open(pf, "w").write(str(os.getpid())); return f
+        except OSError:
+            if n == 12:          # 3 second me bhi band nahi hua: taala jiske paas hai uska number brain.pid me hai
+                try: pid = int(open(pf).read()); log(f"Purana agent (PID {pid}) atka tha, band kar raha hoon"); os.kill(pid, 15)
+                except (OSError, ValueError) as e: log(f"Purana agent band nahi hua: {e}")
+            time.sleep(.25)
+    raise SystemExit("Agent pehle se chal raha hai")
+
+def serve():
+    """Pehla khaali port lo, aur khud ko bula kar pakka karo ki wahan hum hi hain."""
+    global PORT
+    for p in PORTS + ([] if os.environ.get("ST_PORT") else [0]):
+        for again in (1, 0):
+            try: s = Srv(("127.0.0.1", p), H); break
+            except OSError as e:
+                s = None; pid, name = port_owner(p); log(f"Port {p} nahi mila: {e}. Kiske paas: {name} {pid or ''}")
+                if not (again and pid and ping(p).get("ui") is True): break
+                try: os.kill(pid, 15); time.sleep(1)          # hamara hi purana version (bina taale wala)
+                except OSError: break
+        if not s: continue
+        PORT = s.server_address[1]; OWN.clear(); OWN.update({f"127.0.0.1:{PORT}", f"localhost:{PORT}"})
+        threading.Thread(target=s.serve_forever, daemon=True).start()
+        if ping(PORT).get("boot") == BOOT:
+            open(os.path.join(DATA, "port.txt"), "w").write(str(PORT)); return s
+        log(f"Port {PORT} par koi aur jawab de raha hai: {port_owner(PORT)[1]}"); s.shutdown(); s.server_close()
+    raise SystemExit("Koi port khaali nahi mila")
+
 def main():
-    log(f"Signal Trader v{VERSION} chalu (port {PORT})")
+    lock = only_one(); serve(); log(f"Signal Trader v{VERSION} chalu (port {PORT})")
     if not S["curve"]: S["curve"] = [[now(), S["acct"]["bal"]]]
     live.init(sys.modules[__name__]); swing.B = sys.modules[__name__]
     for f in (scheduler, feed): threading.Thread(target=f, daemon=True).start()
-    ThreadingHTTPServer(("127.0.0.1", PORT), H).serve_forever()
+    while lock: time.sleep(3600)
 
 if __name__ == "__main__":
     main()

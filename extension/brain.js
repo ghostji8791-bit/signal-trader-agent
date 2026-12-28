@@ -1,21 +1,26 @@
-// ===== Python "Trader brain" se baat (aapke PC par http://127.0.0.1:8765) =====
+// ===== Python "Trader brain" se baat (aapke PC par http://127.0.0.1, port neeche ki list me se) =====
 // Brain na chal raha ho to kuch nahi hota - extension pehle jaisa kaam karta rahega.
-const BRAIN = "http://127.0.0.1:8765";
+const BPORTS = [8765, 8791, 18765, 28765, 38765, 47865];
+let bUrl = null, bMiss = 0;
+async function bFetch(url, opt, ms) { const ac = new AbortController(), tm = setTimeout(() => ac.abort(), ms); try { return await fetch(url, { ...opt, signal: ac.signal }); } finally { clearTimeout(tm); } }
+// Pehle pehchaan: port par sach me Signal Trader hi hai, koi doosra program nahi (Telegram / GitHub token galat jagah na jaye)
+async function brainUrl() {
+  if (bUrl) return bUrl; if (Date.now() - bMiss < 15000) return null;
+  const one = async (p) => { const r = await bFetch(`http://127.0.0.1:${p}/ping`, {}, 4000), j = await r.json(); if (!r.ok || j.app !== "signal-trader") throw 0; return `http://127.0.0.1:${p}`; };
+  try { return (bUrl = await Promise.any(BPORTS.map(one))); } catch (e) { /* koi nahi mila */ }
+  bMiss = Date.now(); return null;
+}
 async function brainPost(obj) {
-  try {
-    const ac = new AbortController(); const tm = setTimeout(() => ac.abort(), 2500);
-    await fetch(BRAIN + "/ev", { method: "POST", body: JSON.stringify(obj), headers: { "Content-Type": "application/json" }, signal: ac.signal });
-    clearTimeout(tm);
-    return true;
-  } catch (e) { return false; }
+  if (obj.token) bUrl = null;          // token bhejne se pehle har baar pehchaan
+  for (let i = 0; i < 2; i++) {
+    const u = await brainUrl(); if (!u) return false;
+    try { return (await bFetch(u + "/ev", { method: "POST", body: JSON.stringify(obj), headers: { "Content-Type": "application/json" } }, 4000)).ok; } catch (e) { bUrl = null; }
+  }
+  return false;
 }
 async function brainGet(path) {
-  try {
-    const ac = new AbortController(); const tm = setTimeout(() => ac.abort(), 2500);
-    const r = await (await fetch(BRAIN + path, { signal: ac.signal })).json();
-    clearTimeout(tm);
-    return r;
-  } catch (e) { return null; }
+  const u = await brainUrl(); if (!u) return null;
+  try { return await (await bFetch(u + path, {}, 4000)).json(); } catch (e) { bUrl = null; return null; }
 }
 async function brainHello(c) { return brainPost({ type: "hello", token: c.token, chatId: c.chatId }); }
 async function brainPull() {

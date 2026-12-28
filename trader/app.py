@@ -4,11 +4,14 @@ import os, sys, time, json, subprocess, urllib.request
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 BASE = os.path.dirname(os.path.dirname(HERE)) if os.path.basename(os.path.dirname(HERE)).lower() == "app" else os.environ.get("ST_BASE") or os.path.join(os.path.expanduser("~"), "Documents", "SignalTrader")
-URL = "http://127.0.0.1:8765"
+OPEN = urllib.request.build_opener(urllib.request.ProxyHandler({}))          # PC par proxy / VPN ho to bhi seedha
 
 def alive():
-    try: return json.loads(urllib.request.urlopen(URL + "/ping", timeout=2).read()).get("ui")
-    except Exception: return False
+    """Agent jis port par hai uska pata (brain.py port.txt me likhta hai), warna None. Doosre program ko agent nahi maanta."""
+    try:
+        u = "http://127.0.0.1:" + str(int(open(os.path.join(BASE, "data", "port.txt")).read()))
+        return u if json.loads(OPEN.open(u + "/ping", timeout=2).read()).get("app") == "signal-trader" else None
+    except Exception: return None
 
 def browser():
     pf = [os.environ.get(k, "") for k in ("ProgramFiles(x86)", "ProgramFiles", "LOCALAPPDATA")]
@@ -29,16 +32,17 @@ def problem():
     else: print(m)
 
 def main():
-    if not alive():
+    url = alive()
+    if not url:
         subprocess.Popen([sys.executable, os.path.join(HERE, "run.py")], cwd=BASE)
         t = time.time()
-        while time.time() - t < 45 and not alive(): time.sleep(.5)
-        if not alive(): return problem()
+        while time.time() - t < 45 and not url: time.sleep(.5); url = alive()
+        if not url: return problem()
     b = browser()
     if b:      # alag profile: aapke Chrome/Edge tab, history aur extension se bilkul alag window
-        subprocess.Popen([b, f"--app={URL}/app", "--user-data-dir=" + os.path.join(BASE, "data", "window"), "--window-size=1440,900", "--no-first-run", "--no-default-browser-check", "--disable-extensions"])
+        subprocess.Popen([b, f"--app={url}/app", "--user-data-dir=" + os.path.join(BASE, "data", "window"), "--window-size=1440,900", "--no-first-run", "--no-default-browser-check", "--disable-extensions"])
     else:
-        import webbrowser; webbrowser.open(URL + "/app")
+        import webbrowser; webbrowser.open(url + "/app")
 
 if __name__ == "__main__":
     main()

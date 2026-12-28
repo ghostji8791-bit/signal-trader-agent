@@ -12,6 +12,10 @@ def req(p,b=None,h={},tok=True,m=None):
     r=U.Request("http://127.0.0.1:8799"+p,json.dumps(b).encode() if b is not None else None,{**({"X-ST-Token":B.TOKEN} if tok else {}),**h},method=m)
     try: x=U.urlopen(r); return x.status,json.loads(x.read())
     except U.HTTPError as e: return e.code,json.loads(e.read())
+def wait(f,s=10):
+    t=time.time()
+    while time.time()-t<s and not f(): time.sleep(.05)
+    return f()
 def ok(n,c):
     print("OK " if c else "FAIL",n.encode("ascii","ignore").decode())
     if not c: FAILS.append(n)
@@ -117,7 +121,7 @@ class GHH(HS.BaseHTTPRequestHandler):
     def do_GET(s): s._r(200,{"sha":"abc"})
     def do_PUT(s): d=json.loads(s.rfile.read(int(s.headers["Content-Length"]))); GC["put"].append((s.headers["Authorization"],d["branch"],d["sha"])); s._r(GC["code"],{})
 gs=HS.ThreadingHTTPServer(("127.0.0.1",0),GHH); threading.Thread(target=gs.serve_forever,daemon=True).start(); B.GH_URL=f"http://127.0.0.1:{gs.server_port}"
-m0=len(msgs); req("/ev",{"type":"ghtoken","token":"github_pat_x"},tok=False); ok("token kamzor: wajah batayi", any("Contents" in m for m in msgs[m0:]))
+m0=len(msgs); req("/ev",{"type":"ghtoken","token":"github_pat_x"},tok=False); wait(lambda: any("Contents" in m for m in msgs[m0:])); ok("token kamzor: wajah batayi", any("Contents" in m for m in msgs[m0:]))
 m0=len(msgs); B.push_github("reports/latest.md","x"); ok("wahi galti dobara nahi batayi", not any("GitHub" in m for m in msgs[m0:]))
 GC["code"]=200; B.GH_T["t"]=0; B.gh_retry(); ok("theek hote hi report gayi", B.S["sent"]["gh"]=="ok" and any("✅ GitHub" in m for m in msgs[m0:]) and GC["put"][-1]==("Bearer github_pat_x","reports","abc"))
 # --- 4H trend breakout: nakli candles, poora chakkar
@@ -157,8 +161,22 @@ B.S["cfg"].update(day5=False,fees=True); market.klines=kl
 mo=wd-2*86400; gd=[[mo-(120-i)*86400,99,105,95,100+i*.1,0] for i in range(120)]; gr=swing.real_days("XAUUSD",gd); Lg=swing.levels5([[mo+300*i,200,201,199,200] for i in range(3)],gr)
 ok("gold: Monday ka kal Friday hai, weekend candle nahi", len(gr)<len(gd) and len(swing.real_days("BTCUSD",gd))==120 and gr[-1][0]==mo-3*86400 and Lg["hi"]==205 and .25<=Lg["comp"]<=1.2)
 s,j=req("/api/state"); ok("app ko swing record mila", s==200 and j["swing"]["day5"]["n"]>=1); market.klines=keep3; B.now=rn3; B.pairs=pr; B.S["cfg"]["swing"]=False
+# --- port 8765 koi aur rok le (WinError 10013 / 10048): app doosre par khule, aur do agent kabhi saath na chalein
+import subprocess,socket,app
+P2=os.path.join(tempfile.mkdtemp(),"b"); os.makedirs(os.path.join(P2,"data")); app.BASE=P2; ev={k:v for k,v in os.environ.items() if k!="ST_PORT"}; ev["ST_BASE"]=P2
+hold=socket.socket()
+hold.setsockopt(socket.SOL_SOCKET,socket.SO_EXCLUSIVEADDRUSE if os.name=="nt" else socket.SO_REUSEADDR,1)
+hold.bind(("0.0.0.0",8765)); hold.listen(1)
+run2=lambda: subprocess.Popen([sys.executable,os.path.join(HERE,"..","trader","brain.py")],env=ev,cwd=P2)
+def pidf():
+    try: return int(open(os.path.join(P2,"data","brain.pid")).read())
+    except (OSError,ValueError): return 0
+p1=run2(); u=wait(app.alive,40); ok("port band: app doosre port par "+str(u), bool(u) and not u.endswith(":8765") and U.urlopen(u+"/app").status==200)
+p2=run2(); ok("doosra agent: purana band, naya chala", wait(lambda: p1.poll() is not None and pidf()==p2.pid and app.alive(),40) and p2.poll() is None)
+p2.kill(); p2.wait(); hold.close(); p3=run2(); ok("port khula to wapas 8765", wait(lambda: (app.alive() or "").endswith(":8765"),40)); p3.kill()
+print(open(os.path.join(P2,"data","brain.log"),encoding="utf-8").read() if os.path.exists(os.path.join(P2,"data","brain.log")) else os.listdir(os.path.join(P2,"data")))
 if os.name=="nt":
     raw=open(live.keyfile()).read(); ok("Windows tijori: key band hai aur khulti hai",'"dpapi"' in raw and B.live.vault.load(live.keyfile())["secret"]=="sekret")
-    import run, app; ok("Edge ya Chrome mila: "+str(app.browser()),bool(app.browser()))
+    import run; ok("Edge ya Chrome mila: "+str(app.browser()),bool(app.browser()))
     run.BASE,run.DATA,run.APP=BB,os.path.join(BB,"data"),os.path.join(HERE,".."); ok("desktop icon",run.ensure_shortcut() and os.path.exists(os.path.join(os.environ["USERPROFILE"],"Desktop","Signal Trader.lnk"))); print(open(run.LOG,encoding="utf-8").read() if os.path.exists(run.LOG) else "")
 print("FAIL:",FAILS,flush=True); os._exit(1 if FAILS else 0)

@@ -945,13 +945,13 @@ async function learnFromChart(tabId, sym) {
   const c = await getCfg();
   const r = await execMain(tabId, pgShapes);
   if (!r || !r.positions || !r.positions.length) return;
-  const { slExamples = {} } = await chrome.storage.local.get("slExamples");
+  const { slExamples = {}, slOld = {} } = await chrome.storage.local.get(["slExamples", "slOld"]);
   let changed = 0;
   for (const pos of r.positions) {
     if (!pos.stop) continue;
     const key = short(sym) + "|" + pos.id;
     const sig = [pos.t, pos.entry, pos.stop, pos.target].join(",");
-    if (slExamples[key] && slExamples[key].sig === sig) continue;
+    if (slOld[key] === sig || (slExamples[key] && slExamples[key].sig === sig)) continue;
     const f = featuresOf(pos, r.hist);
     if (!f) continue;
     slExamples[key] = { sig, pair: short(sym), side: pos.side, entry: pos.entry, stop: pos.stop, target: pos.target, at: Date.now(), ...f };
@@ -1323,13 +1323,30 @@ function keepAwake(on) {
   try { if (on) chrome.power.requestKeepAwake("system"); else chrome.power.releaseKeepAwake(); } catch (e) { /* ignore */ }
 }
 
+// Aapne kaha "saara data erase karo": record aur seekh ek baar zero. Pehle PC par backup, tabhi yahan se hatega.
+const RESET = "2026-12-29", RESET_KEYS = ["journal", "book", "slExamples", "bias", "biasIdx", "eveningBox", "pendingForm", "logs"];
+async function resetOnce() {
+  const s = await chrome.storage.local.get(["resetDone", "cfg", ...RESET_KEYS]);
+  if (s.resetDone === RESET) return;
+  const p = await brainGet("/ping"); if (!p || !p.backup) return;          // PC wala agent naya aur chalu ho tabhi
+  for (const key of ["cfg", ...RESET_KEYS]) {
+    if (s[key] === undefined) continue;
+    const { token, chatId, ...safe } = key === "cfg" ? s.cfg : {};
+    if (!(await brainPost({ type: "backup", key, data: key === "cfg" ? safe : s[key] }))) return;
+  }
+  const cfg = { ...(s.cfg || {}) }; for (const k of ["learned", "ruleSlBuf", "ruleEntryBuf"]) delete cfg[k]; if (cfg.slMode === "learned") delete cfg.slMode;
+  const slOld = Object.fromEntries(Object.entries(s.slExamples || {}).map(([k, v]) => [k, v.sig]));          // chart par pade purane mark dobara na seekhe
+  await chrome.storage.local.set({ cfg, slOld, resetDone: RESET }); await chrome.storage.local.remove(RESET_KEYS);
+  await log("Purana record aur seekh zero kiya (backup PC par).");
+}
+
 async function tick(force = false) {
   if (running) return;
   if (await checkSelfUpdate()) return;
   running = true;
   try {
     await handleCommands();
-    try { const c0 = await getCfg(); await brainHello(c0); await brainPull(); } catch (e) { /* ignore */ }
+    try { const c0 = await getCfg(); await brainHello(c0); await resetOnce(); await brainPull(); } catch (e) { /* ignore */ }
     if (forceNext) { force = true; forceNext = false; }
     const c = await getCfg();
     await dailyReport(c);

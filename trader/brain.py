@@ -78,12 +78,25 @@ def fill(s):
     s["cfg"] = {**CFG, **s["cfg"]}
     return s
 
+RESET = "2026-12-29"          # aapne kaha "saara data erase karo": is tareekh ka reset ek hi baar chalega
+
+def fresh(s):
+    """Record, seekh, rules, marking, setting: sab zero. Telegram aur Shark ka connection waise hi. Purana sab data folder me backup."""
+    n = 0
+    while os.path.exists(b := os.path.join(DATA, f"backup_{RESET}{'_' + str(n) if n else ''}.json")): n += 1
+    try: shutil.copy2(STATE_F, b)
+    except OSError as e: log(f"Reset nahi kiya, backup nahi bana: {e}"); return s
+    log(f"Sab data zero kiya. Purana backup: {b}")
+    s = fill({k: s[k] for k in ("tg", "live", "ver") if k in s}); s["sent"].update(reset=RESET, resetMsg=1, v2=1)
+    s["thoughts"] = [{"i": 1, "t": now(), "kind": "learn", "title": "Naya shuru", "text": "Purana record aur seekh hata di. Hisaab $10,000 se dobara shuru.", "ok": "info", "pair": None, "steps": None}]
+    return s
+
 def load():
     try:
         with open(STATE_F, encoding="utf-8") as f:
             s = json.load(f)
     except FileNotFoundError:
-        return fill({})
+        return fill({"sent": {"reset": RESET}})
     except Exception:
         try: shutil.copy2(STATE_F, STATE_F + ".kharab")
         except Exception: pass
@@ -96,8 +109,9 @@ def load():
         old = {"bal": s.get("acct", {}).get("bal"), "start": s.get("acct", {}).get("start"),
                "n": sum(1 for t in s.get("trades", []) if t.get("taken") and t.get("status") == "CLOSED")}
         s = fill({k: s[k] for k in ("bias", "lastPrice", "tg", "sent", "ver") if k in s})
-        s["oldAcct"] = old
+        s["oldAcct"] = old; s.setdefault("sent", {})["reset"] = RESET
     s = fill(s)
+    if s["sent"].get("reset") != RESET: s = fresh(s)
     if not s["sent"].get("r3"):          # 4300 candle ki jaanch: triangle akela kaam ka nahi. Chupchap dekhte rahenge, saboot badla to rule hatega
         s["rules"].setdefault("kind:tri", "skip"); s["sent"]["r3"] = 1
     if not s["sent"].get("r4"):          # BTC 2018-2026, 14,000+ box: 5m aur 15m fees ke baad har saal loss. Ab sirf record, trade nahi
@@ -980,7 +994,7 @@ class H(BaseHTTPRequestHandler):
                 f = os.path.realpath(os.path.join(UIDIR, u.path[4:]))
                 if not f.startswith(os.path.realpath(UIDIR) + os.sep) or not os.path.isfile(f): return self._send({"error": "?"}, 404)
                 return self._raw(open(f, "rb").read(), {"js": "text/javascript; charset=utf-8", "css": "text/css; charset=utf-8", "woff2": "font/woff2", "json": "application/manifest+json"}.get(f.rsplit(".", 1)[-1]) or mimetypes.guess_type(f)[0] or "application/octet-stream", cache="max-age=60")
-            if u.path == "/ping": return self._send({"ok": True, "version": VERSION, "ui": True, "app": "signal-trader", "boot": BOOT})
+            if u.path == "/ping": return self._send({"ok": True, "version": VERSION, "ui": True, "app": "signal-trader", "boot": BOOT, "backup": True})
             if u.path == "/state": return self._send(summary())
             if u.path == "/text": return self._send({"text": text_cmd(q.get("cmd", ""))})
             if u.path.startswith("/api/"):
@@ -997,7 +1011,7 @@ class H(BaseHTTPRequestHandler):
 
     def do_POST(self):
         n = int(self.headers.get("Content-Length") or 0)
-        raw = self.rfile.read(min(n, 5_000_000)); who = self._who()
+        raw = self.rfile.read(min(n, 30_000_000)); who = self._who()
         if not who: return self._send({"error": "mana hai"}, 403)
         try:
             ev = json.loads(raw or b"{}")
@@ -1014,6 +1028,10 @@ class H(BaseHTTPRequestHandler):
                         tg(f"🧠 Trader {'update ho gaya ' + str(old) + ' → ' if old else 'chalu: '}v{VERSION}. Desktop par 'Signal Trader' icon se naya app kholo."
                            + (f"\n\n⚠️ Purana paper balance ${o['bal']} sahi nahi tha: usme fees nahi kat-ti thi aur entry asli se behtar maani jati thi. Naya sahi hisaab ${S['acct']['start']} se shuru." if o and not S["sent"].get("v2") else ""))
                         S["sent"]["v2"] = 1; save()
+                    if S["sent"].pop("resetMsg", None):
+                        save(); tg("🧹 Sab zero kar diya. Paper balance $10,000, trades 0, seekh 0. Purana record PC ke data folder me backup hai.")
+            elif typ == "backup":          # extension apna purana record mitane se pehle yahan rakhta hai
+                json.dump(ev["data"], open(os.path.join(DATA, f"backup_chrome_{''.join(c for c in str(ev['key']) if c.isalnum())[:20]}_{int(now())}.json"), "w", encoding="utf-8"), ensure_ascii=False)
             elif typ == "ghtoken":
                 tok = (ev.get("token") or "").strip()
                 open(os.path.join(DATA, "github_token.txt"), "w", encoding="utf-8").write(tok)

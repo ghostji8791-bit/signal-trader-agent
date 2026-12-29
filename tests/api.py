@@ -161,6 +161,17 @@ B.S["cfg"].update(day5=False,fees=True); market.klines=kl
 mo=wd-2*86400; gd=[[mo-(120-i)*86400,99,105,95,100+i*.1,0] for i in range(120)]; gr=swing.real_days("XAUUSD",gd); Lg=swing.levels5([[mo+300*i,200,201,199,200] for i in range(3)],gr)
 ok("gold: Monday ka kal Friday hai, weekend candle nahi", len(gr)<len(gd) and len(swing.real_days("BTCUSD",gd))==120 and gr[-1][0]==mo-3*86400 and Lg["hi"]==205 and .25<=Lg["comp"]<=1.2)
 s,j=req("/api/state"); ok("app ko swing record mila", s==200 and j["swing"]["day5"]["n"]>=1); market.klines=keep3; B.now=rn3; B.pairs=pr; B.S["cfg"]["swing"]=False
+# --- "saara data erase karo": ek hi baar zero, backup pehle, Telegram bacha rahe
+sf=B.STATE_F; dd=B.DATA; B.DATA=tempfile.mkdtemp(); B.STATE_F=os.path.join(B.DATA,"state.json")
+old={**json.loads(json.dumps(B.DEFAULT_STATE)),"acct":{"bal":9879,"start":10000},"trades":[{"id":1}],"learnLog":[{"t":1,"txt":"x"}],"userRules":{"a":"skip"},"draw":{"BTCUSD":[1]},"tg":{"token":"T","chatId":"5"},"cfg":{"riskPct":2},"sent":{"r3":1,"r4":1}}
+json.dump(old,open(B.STATE_F,"w")); z=B.load(); bk=[f for f in os.listdir(B.DATA) if f.startswith("backup_")]
+ok("reset: sab zero, Telegram bacha", z["acct"]["bal"]==10000 and not z["trades"] and not z["learnLog"] and not z["userRules"] and not z["draw"] and z["cfg"]["riskPct"]==1 and z["tg"]["token"]=="T" and z["rules"]["tf:5"]=="skip")
+ok("reset: backup me purana poora", len(bk)==1 and json.load(open(os.path.join(B.DATA,bk[0])))["acct"]["bal"]==9879)
+z["trades"]=[{"id":2}]; json.dump(z,open(B.STATE_F,"w")); ok("reset: dobara nahi chalta", len(B.load()["trades"])==1 and len([f for f in os.listdir(B.DATA) if f.startswith("backup_")])==1)
+os.remove(B.STATE_F); z=B.load(); json.dump(z,open(B.STATE_F,"w")); ok("reset: naye PC par bekaar me nahi chalta", len(B.load()["thoughts"])==0)
+cp=shutil.copy2; json.dump(old,open(B.STATE_F,"w")); shutil.copy2=lambda *a: (_ for _ in ()).throw(OSError("bhara")); ok("reset: backup na bane to kuch na mite", B.load()["acct"]["bal"]==9879); shutil.copy2=cp
+B.STATE_F=sf; B.DATA=dd
+req("/ev",{"type":"backup","key":"book","data":{"a":"ह"}},tok=False); ok("extension ka backup", any(f.startswith("backup_chrome_book") for f in os.listdir(dd)))
 # --- port 8765 koi aur rok le (WinError 10013 / 10048): app doosre par khule, aur do agent kabhi saath na chalein
 import subprocess,socket,app
 P2=os.path.join(tempfile.mkdtemp(),"b"); os.makedirs(os.path.join(P2,"data")); app.BASE=P2; ev={k:v for k,v in os.environ.items() if k!="ST_PORT"}; ev["ST_BASE"]=P2
